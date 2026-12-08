@@ -1,16 +1,9 @@
 import { load } from "cheerio";
-import { isDate } from "../../search.ts";
+import { dateFromRoc } from "../../search.ts";
 import type { SearchSource } from "./scan.ts";
 
 export const LAW_URL = "https://law-out.mof.gov.tw/";
 export const FSC_LAW_URL = "https://law.fsc.gov.tw/index.aspx?page=1";
-
-function dateFromRoc(value: string): string {
-  const match = value.match(/^(\d{1,3})[.\/-](\d{1,2})[.\/-](\d{1,2})$/);
-  if (!match) return value;
-  const date = `${Number(match[1]) + 1911}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`;
-  return isDate(date) ? date : value;
-}
 
 function createLawListingSource(
   name: string,

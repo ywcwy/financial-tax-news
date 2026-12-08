@@ -30,7 +30,7 @@ export function buildResults(
       record.items.map((item) => ({
         ...item,
         source: { id: source.id, name: source.name, url: source.url },
-        publisher: source.publisher,
+        publisher: item.publisher ?? source.publisher,
       })),
     ),
   );

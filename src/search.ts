@@ -12,6 +12,13 @@ export function isDate(value: string): boolean {
   );
 }
 
+export function dateFromRoc(value: string): string {
+  const match = value.match(/^(\d{1,3})[.\/-](\d{1,2})[.\/-](\d{1,2})$/);
+  if (!match) return value;
+  const date = `${Number(match[1]) + 1911}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`;
+  return isDate(date) ? date : value;
+}
+
 export function searchWindow(
   start: string,
   end: string,
@@ -24,17 +31,24 @@ export function searchWindow(
   return { start, end, timeZone };
 }
 
+export interface Publisher {
+  name: string;
+  kind: "government" | "media";
+}
+
 export interface ListedItem {
   title: string | null;
   url: string | null;
   publicationDateText: string;
   rawDateText?: string;
+  publisher?: Publisher;
 }
 
 export interface SearchItem {
   title: string;
   url: string;
   publicationDate: string;
+  publisher?: Publisher;
   dateBasis: { field: string; raw: string } & (
     { listingUrl: string; page: number } | { sourceUrl: string }
   );

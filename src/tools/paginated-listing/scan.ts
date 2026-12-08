@@ -151,6 +151,7 @@ export async function runSearch(
           title: row.title,
           url: row.url,
           publicationDate: date,
+          ...(row.publisher && { publisher: row.publisher }),
           dateBasis: {
             field: source.dateField,
             raw: row.rawDateText ?? date,

@@ -2,6 +2,7 @@ import type {
   SearchItem,
   FollowUp,
   PageRecord,
+  Publisher,
   SearchOutcome,
   SearchWindow,
 } from "../search.ts";
@@ -11,10 +12,7 @@ export interface SearchTarget {
   url: string;
 }
 
-export interface Publisher {
-  name: string;
-  kind: "government" | "media";
-}
+export type { Publisher } from "../search.ts";
 
 export interface RunSource extends SearchTarget {
   id: string;
