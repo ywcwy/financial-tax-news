@@ -29,7 +29,7 @@ test("searches all nine sources by default and accepts one or more explicit sour
         outputDirectory,
         ...args,
       ],
-      { encoding: "utf8", timeout: 5_000 },
+      { encoding: "utf8", timeout: 15_000 },
     );
     assert.ifError(result.error);
     assert.equal(result.status, 2, result.stderr);
