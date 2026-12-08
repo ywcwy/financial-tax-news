@@ -13,6 +13,7 @@ test("resolves Taiwan tax sources and rejects unsupported selections", () => {
     [
       ["news", MOF_URL],
       ["law", LAW_URL],
+      ["banking-law", "https://law.banking.gov.tw/Chi/default.aspx"],
     ],
   );
   assert.throws(() => sourcesFor("JP", "tax"), /不支援的搜尋範圍/);

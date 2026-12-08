@@ -1,3 +1,4 @@
+import { createBankingLawSource } from "./tools/paginated-listing/banking-law.ts";
 import { createLawSource } from "./tools/paginated-listing/law.ts";
 import { createMofSource } from "./tools/paginated-listing/mof.ts";
 import { paginatedListingTool } from "./tools/paginated-listing/index.ts";
@@ -24,6 +25,11 @@ export const searchProfiles = [
         id: "law",
         publisher: { kind: "government", name: "財政部" },
         createTool: () => paginatedListingTool(createLawSource()),
+      },
+      {
+        id: "banking-law",
+        publisher: { kind: "government", name: "銀行局" },
+        createTool: () => paginatedListingTool(createBankingLawSource()),
       },
     ],
   },
