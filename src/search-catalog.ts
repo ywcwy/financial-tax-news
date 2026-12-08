@@ -1,4 +1,7 @@
-import { createLawSource } from "./tools/paginated-listing/law.ts";
+import {
+  createFscLawSource,
+  createLawSource,
+} from "./tools/paginated-listing/law.ts";
 import { createMofSource } from "./tools/paginated-listing/mof.ts";
 import { paginatedListingTool } from "./tools/paginated-listing/index.ts";
 import type { SourceDefinition } from "./tools/search-tool.ts";
@@ -24,6 +27,11 @@ export const searchProfiles = [
         id: "law",
         publisher: { kind: "government", name: "財政部" },
         createTool: () => paginatedListingTool(createLawSource()),
+      },
+      {
+        id: "fsc-law",
+        publisher: { kind: "government", name: "金融監督管理委員會" },
+        createTool: () => paginatedListingTool(createFscLawSource()),
       },
     ],
   },
