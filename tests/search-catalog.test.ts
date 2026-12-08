@@ -17,6 +17,14 @@ test("resolves Taiwan tax sources and rejects unsupported selections", () => {
       ["fsc-law", FSC_LAW_URL],
       ["banking-law", "https://law.banking.gov.tw/Chi/default.aspx"],
       ["fsc-news", FSC_NEWS_URL],
+      [
+        "ib-news",
+        "https://www.ib.gov.tw/ch/home.jsp?id=239&parentpath=0%2C2%2C238",
+      ],
+      [
+        "ib-announcements",
+        "https://www.ib.gov.tw/ch/home.jsp?id=35&parentpath=0%2C2",
+      ],
     ],
   );
   assert.throws(() => sourcesFor("JP", "tax"), /不支援的搜尋範圍/);
