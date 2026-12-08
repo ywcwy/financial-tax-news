@@ -1,0 +1,206 @@
+import { join } from "node:path";
+import { buildReport, buildResults, type CompletedSource } from "./report.ts";
+import { defaultSearchProfile } from "./search-catalog.ts";
+import {
+  type RunSource,
+  type SearchEvidence,
+  type SearchTool,
+  type SourceDefinition,
+  type ToolOutcome,
+} from "./tools/search-tool.ts";
+import type { SearchWindow } from "./search.ts";
+import { openSearchStore } from "./storage.ts";
+
+function interruptedSearch(
+  evidence: SearchEvidence[],
+  pending = false,
+): ToolOutcome {
+  const last = evidence.at(-1);
+  const page = last && "requested" in last ? last.requested + 1 : undefined;
+  return {
+    status: "partial",
+    stopReason: "interrupted",
+    evidence: [
+      ...evidence,
+      {
+        items: [],
+        followUps: [
+          {
+            page,
+            reason: "interrupted",
+            detail: pending
+              ? "服務停止時尚未開始搜尋此來源；請重新提交原時間窗。"
+              : "搜尋在服務停止時尚未完成；請重新提交原時間窗。",
+          },
+        ],
+      },
+    ],
+  };
+}
+
+export function openSearchRuns(
+  directory: string,
+  {
+    sources = defaultSearchProfile.sources,
+    recoverInterrupted = false,
+  }: {
+    sources?: readonly SourceDefinition[];
+    recoverInterrupted?: boolean;
+  } = {},
+) {
+  const store = openSearchStore(join(directory, "search.sqlite"));
+
+  function finish(
+    id: string,
+    window: SearchWindow,
+    completed: CompletedSource[],
+    exportDirectory?: string,
+  ) {
+    const status = completed.every(
+      ({ outcome }) => outcome.status === "complete",
+    )
+      ? "complete"
+      : "partial";
+    const stopReason =
+      completed.length === 1
+        ? completed[0].outcome.stopReason
+        : completed.some(({ outcome }) => outcome.stopReason === "interrupted")
+          ? "interrupted"
+          : null;
+    const results = buildResults(id, window, status, stopReason, completed);
+    store.finalize(
+      id,
+      status,
+      stopReason,
+      {
+        report: buildReport(results, completed),
+        json: JSON.stringify(results, null, 2) + "\n",
+      },
+      results.sources,
+      exportDirectory,
+    );
+    return results;
+  }
+
+  function recover() {
+    for (const run of store.runningRuns()) {
+      const { runId, window } = run;
+      const completed = run.sources.map((entry): CompletedSource => {
+        const { status, stopReason, lastPage: _, ...source } = entry;
+        const evidence = store.readEvidence(runId, source.id);
+        const outcome =
+          (status === "complete" || status === "partial") && stopReason
+            ? { status, stopReason, evidence }
+            : interruptedSearch(evidence, status === "pending");
+        return { source, outcome };
+      });
+      if (!completed.length) {
+        // Older runs recorded only a source URL and had no per-source state.
+        const url = String(run.sourceUrl);
+        const source = {
+          id: "legacy",
+          name: url,
+          url,
+          publisher: null,
+        };
+        completed.push({
+          source,
+          outcome: interruptedSearch(store.readEvidence(runId)),
+        });
+      }
+      finish(runId, window, completed);
+    }
+  }
+
+  try {
+    if (recoverInterrupted) recover();
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+
+  function describeSource(definition: SourceDefinition): {
+    source: RunSource;
+    tool: SearchTool;
+  } {
+    const tool = definition.createTool();
+    return {
+      source: {
+        ...tool.target,
+        id: definition.id,
+        publisher: definition.publisher,
+      },
+      tool,
+    };
+  }
+
+  return {
+    submit(
+      window: SearchWindow,
+      {
+        sourceIds,
+        exportDirectory,
+      }: { sourceIds?: readonly string[]; exportDirectory?: string } = {},
+    ) {
+      const selected =
+        sourceIds === undefined
+          ? sources
+          : sources.filter(({ id }) => sourceIds.includes(id));
+      if (
+        !selected.length ||
+        sourceIds?.some((id) => !selected.some((entry) => entry.id === id))
+      ) {
+        throw new Error(
+          `來源須為 ${sources.map(({ id }) => id).join(" 或 ")}。`,
+        );
+      }
+      const plan = selected.map(describeSource);
+      const runId = store.createRun(
+        window,
+        plan.map(({ source }) => source),
+      );
+
+      async function execute() {
+        try {
+          const completed: CompletedSource[] = [];
+          for (const { source, tool } of plan) {
+            store.saveSourceProgress(runId, source.id, "running");
+            const evidence: SearchEvidence[] = [];
+            const outcome = await tool.search(window, (record) => {
+              store.recordEvidence(
+                runId,
+                source.id,
+                evidence.length + 1,
+                record,
+              );
+              evidence.push(record);
+            });
+            store.saveSourceProgress(
+              runId,
+              source.id,
+              outcome.status,
+              outcome.stopReason,
+            );
+            completed.push({ source, outcome: { ...outcome, evidence } });
+          }
+          return finish(runId, window, completed, exportDirectory);
+        } catch (error) {
+          try {
+            store.failRun(runId);
+          } catch (storageError) {
+            throw new AggregateError(
+              [error, storageError],
+              "無法執行搜尋並記錄失敗狀態。",
+            );
+          }
+          throw error;
+        }
+      }
+
+      return { runId, completion: execute() };
+    },
+    getRun: store.getRun,
+    getArtifacts: store.getArtifacts,
+    close: store.close,
+  };
+}

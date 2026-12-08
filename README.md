@@ -1,0 +1,67 @@
+# 財稅雷達
+
+公開內容搜尋服務。目前配置台灣財稅，支援財政部「本部新聞」及主管法規共用系統「最新訊息」。搜尋時不呼叫模型 API。
+
+## 規格
+
+- [財稅雷達搜尋規格](docs/specs/SPEC.md)
+
+## 開發
+
+需要 Node.js 22.18 以上。
+
+```sh
+npm ci
+npm start
+```
+
+CLI 預設搜尋目前設定中的所有來源。時間窗包含起訖兩日，台灣財稅設定使用 `Asia/Taipei`。
+
+```sh
+npm run search -- --start 2026-12-02 --end 2026-12-08 --output output
+```
+
+輸出目錄包含 `search-report.md`、`search-results.json` 和保存搜尋紀錄的 `search.sqlite`。結束碼 `0` 表示所有選定來源都完成，`2` 表示部分完成，`1` 表示指令或輸出錯誤。
+
+用 `--source news` 只查本部新聞，或用 `--source law` 只查最新訊息。可重複傳入 `--source` 選取多個來源，例如 `--source news --source law`。來源依搜尋目錄的順序執行。
+
+```sh
+npm run search -- --source law --start 2026-11-21 --end 2026-11-27 --output output/law
+```
+
+法規來源以列表「資料日期」篩選，保留民國日期原文。最新訊息只提供近三個月資料；若讀到末頁卻未跨過起日，報告標示部分完成，提醒另行補查。
+
+預設服務位址為 `http://127.0.0.1:3000`。以下請求會搜尋所有支援來源。
+
+```sh
+curl -i http://127.0.0.1:3000/search-runs \
+  -H 'Content-Type: application/json' \
+  -d '{"start":"2026-12-02","end":"2026-12-08"}'
+```
+
+回傳 `202 Accepted`，`Location` 指向 `/search-runs/<runId>`。
+
+| 方法與路徑 | 用途 |
+| --- | --- |
+| `GET /healthz` | 服務健康檢查 |
+| `GET /search-runs/<runId>` | 整體狀態，以及 `sources` 內各來源的狀態、停止原因和最後頁次 |
+| `GET /search-runs/<runId>/search-report.md` | 下載搜尋報告 |
+| `GET /search-runs/<runId>/search-results.json` | 下載可交給 dot 的搜尋結果 |
+
+搜尋完成（`complete`）或部分完成（`partial`）時，可下載兩份輸出。等待輸出期間，下載回傳 `409`。服務目前同時執行一筆搜尋，忙碌時的新建請求也會回傳 `409`。服務重啟時，會依當次選定來源和已儲存的結果重建輸出。中斷或尚未開始的來源會列入待補查。
+
+JSON 的 `items` 包含各來源的搜尋結果，每筆保有發布者 `publisher`、來源和日期依據。舊的 `announcements` 欄位仍提供政府來源結果，供既有讀取端使用。
+
+CLI 與 HTTP 共用[搜尋執行模組](src/search-runs.ts)，由該模組依[搜尋目錄](src/search-catalog.ts)選擇工具、依序執行並彙整結果。`npm run check` 執行型別與格式檢查，`npm test` 執行離線測試。
+
+`src/tools/` 集中放置[共用工具介面](src/tools/search-tool.ts)與各種工具的實作。目前的[分頁列表工具](src/tools/paginated-listing/index.ts)包含[翻頁與完成判準](src/tools/paginated-listing/scan.ts)，以及[本部新聞](src/tools/paginated-listing/mof.ts)、[最新訊息](src/tools/paginated-listing/law.ts)兩個來源轉接器。
+
+## 容器部署
+
+```sh
+docker build -t financial-tax-news .
+docker run --rm -p 127.0.0.1:3000:3000 \
+  -v financial-tax-news-data:/data financial-tax-news
+```
+
+部署一個服務實例，並將 `DATA_DIR` 掛到可寫入的持久磁碟，讓 SQLite 中的執行紀錄和兩份輸出能跨重啟保留。環境變數為 `HOST`、`PORT`、`DATA_DIR`；一般啟動預設 `127.0.0.1`、`3000`、`./data`，容器預設 `0.0.0.0`、`3000`、`/data`。此版本的 API 沒有身分驗證，部署在私有網路或由具身分驗證的閘道對外提供。

@@ -1,0 +1,44 @@
+import { createLawSource } from "./tools/paginated-listing/law.ts";
+import { createMofSource } from "./tools/paginated-listing/mof.ts";
+import { paginatedListingTool } from "./tools/paginated-listing/index.ts";
+import type { SourceDefinition } from "./tools/search-tool.ts";
+
+export const searchProfiles = [
+  {
+    country: "TW",
+    domain: "tax",
+    name: "財稅",
+    timeZone: "Asia/Taipei",
+    topics: [
+      { name: "稅務申報", keywords: ["所得稅", "營業稅", "申報"] },
+      { name: "租稅法規", keywords: ["修正", "預告", "解釋令"] },
+    ],
+    tool: "paginated-listing",
+    sources: [
+      {
+        id: "news",
+        publisher: { kind: "government", name: "財政部" },
+        createTool: () => paginatedListingTool(createMofSource()),
+      },
+      {
+        id: "law",
+        publisher: { kind: "government", name: "財政部" },
+        createTool: () => paginatedListingTool(createLawSource()),
+      },
+    ],
+  },
+] as const;
+
+export const defaultSearchProfile = searchProfiles[0];
+
+export function sourcesFor(
+  country: string,
+  domain: string,
+): readonly SourceDefinition[] {
+  const profile = searchProfiles.find(
+    (entry) => entry.country === country && entry.domain === domain,
+  );
+  if (!profile) throw new Error(`不支援的搜尋範圍：${country}／${domain}。`);
+
+  return profile.sources;
+}

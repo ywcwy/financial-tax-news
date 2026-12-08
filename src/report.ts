@@ -1,0 +1,170 @@
+import type { RunSource, ToolOutcome } from "./tools/search-tool.ts";
+import type { SearchWindow } from "./search.ts";
+
+export interface CompletedSource {
+  source: RunSource;
+  outcome: ToolOutcome;
+}
+
+export function buildResults(
+  runId: string,
+  window: SearchWindow,
+  status: ToolOutcome["status"],
+  stopReason: ToolOutcome["stopReason"] | null,
+  completed: CompletedSource[],
+) {
+  const sources = completed.map(({ source, outcome }) => ({
+    ...source,
+    ...(source.publisher?.kind === "government" && {
+      governmentDepartment: source.publisher.name,
+    }),
+    status: outcome.status,
+    stopReason: outcome.stopReason,
+    lastPage:
+      outcome.evidence.filter((record) => "requested" in record).at(-1)
+        ?.requested ?? null,
+  }));
+  const single = sources.length === 1 ? sources[0] : undefined;
+  const items = completed.flatMap(({ source, outcome }) =>
+    outcome.evidence.flatMap((record) =>
+      record.items.map((item) => ({
+        ...item,
+        source: { id: source.id, name: source.name, url: source.url },
+        publisher: source.publisher,
+      })),
+    ),
+  );
+  return {
+    runId,
+    ...(single && { source: { name: single.name, url: single.url } }),
+    window,
+    status,
+    stopReason,
+    sources,
+    items,
+    // Retain the old export field for existing readers of government results.
+    ...(sources.some(({ publisher }) => publisher?.kind !== "media") && {
+      announcements: items
+        .filter(({ publisher }) => publisher?.kind !== "media")
+        .map(({ publisher, ...item }) => ({
+          ...item,
+          governmentDepartment: publisher?.name ?? null,
+        })),
+    }),
+    followUps: completed.flatMap(({ source, outcome }) =>
+      outcome.evidence.flatMap((record) =>
+        record.followUps.map((followUp) => ({
+          ...followUp,
+          ...(followUp.item &&
+            source.publisher?.kind !== "media" && {
+              announcement: followUp.item,
+            }),
+          sourceId: source.id,
+        })),
+      ),
+    ),
+  };
+}
+
+const stopDescriptions: Record<ToolOutcome["stopReason"], string> = {
+  before_window: "已讀到嚴格早於起日的內容",
+  end_of_listing: "已讀到來源列表末頁",
+  read_failed: "頁面讀取或驗證失敗",
+  repeated_page: "下一頁回傳相同內容網址",
+  wrong_page: "回傳頁碼與要求不符",
+  listing_changed: "翻頁期間列表可能變動",
+  date_order_changed: "列表日期順序異常",
+  interrupted: "搜尋未完成時服務停止",
+  coverage_limited: "來源的可查範圍有限",
+  coverage_unverified: "無法確認搜尋結果涵蓋整個時間窗",
+};
+
+function markdown(value: string): string {
+  return value.replace(/\s+/g, " ").replace(/[\\`*_[\]<>|]/g, "\\$&");
+}
+
+export function buildReport(
+  results: ReturnType<typeof buildResults>,
+  completed: CompletedSource[],
+): string {
+  const lines = [
+    "# 財稅雷達搜尋報告",
+    "",
+    `- 執行 ID：\`${results.runId}\``,
+    `- 時間窗：${results.window.start} 至 ${results.window.end}（${results.window.timeZone}，含首尾）`,
+    `- 狀態：**${statusLabel(results.status)}**`,
+    `- 找到結果：${results.items.length} 筆`,
+    `- 待補查：${results.followUps.length} 項`,
+  ];
+  for (const source of completed) lines.push(...sourceReport(source));
+  return lines.join("\n") + "\n";
+}
+
+function statusLabel(status: ToolOutcome["status"]) {
+  return status === "complete" ? "完成" : "部分完成";
+}
+
+function sourceReport({ source, outcome }: CompletedSource): string[] {
+  const pages = outcome.evidence.filter((record) => "requested" in record);
+  const followUps = outcome.evidence.flatMap((record) => record.followUps);
+  const lastPage = pages.at(-1)?.requested;
+  const stopPage =
+    followUps.find((item) => item.reason === "interrupted")?.page ?? lastPage;
+  const oldest =
+    pages.flatMap((page) => page.oldestDate ?? []).sort()[0] ?? "無";
+  const excluded = pages.reduce(
+    (total, page) => ({
+      before: total.before + page.excluded.beforeWindow,
+      after: total.after + page.excluded.afterWindow,
+      duplicate: total.duplicate + page.excluded.duplicate,
+    }),
+    { before: 0, after: 0, duplicate: 0 },
+  );
+  const lines = [
+    "",
+    `## ${markdown(source.name)}`,
+    "",
+    `- 來源：[${markdown(source.name)}](${source.url})`,
+    ...(source.publisher
+      ? [`- 發布者：${markdown(source.publisher.name)}`]
+      : []),
+    `- 狀態：**${statusLabel(outcome.status)}**`,
+    `- 停止原因：${stopPage === undefined ? "" : `第 ${stopPage} 頁，`}${stopDescriptions[outcome.stopReason]}。`,
+    `- 找到結果：${outcome.evidence.reduce((total, record) => total + record.items.length, 0)} 筆`,
+    `- 待補查：${followUps.length} 項`,
+  ];
+  if (pages.length) {
+    lines.push(
+      `- 最早讀到的列表日期：${oldest}`,
+      `- 排除：早於起日 ${excluded.before} 筆、晚於訖日 ${excluded.after} 筆、重複 ${excluded.duplicate} 筆`,
+      "",
+      "### 查頁紀錄",
+      "",
+      "| 要求頁 | 回傳頁 | 讀到筆數 | 不同網址 | 與已查頁重疊網址 | 列表日期（最早至最新） | 收錄 |",
+      "| ---: | ---: | ---: | ---: | ---: | :--- | ---: |",
+    );
+    for (const page of pages) {
+      const range = page.oldestDate
+        ? `${page.oldestDate} 至 ${page.newestDate}`
+        : "—";
+      lines.push(
+        `| ${page.requested} | ${page.returned ?? "—"} | ${page.rows ?? "—"} | ${page.urls ?? "—"} | ${page.overlap ?? "—"} | ${range} | ${page.items.length} |`,
+      );
+    }
+    lines.push(
+      "",
+      "完成判準：分頁與日期順序通過檢查、沒有待補查項目，且已讀到嚴格早於起日的內容或確認列表末頁已涵蓋時間窗。",
+    );
+  }
+  lines.push("", "### 待補查", "");
+  if (!followUps.length) lines.push("無。");
+  for (const item of followUps) {
+    const reference = [item.item?.title, item.item?.url]
+      .filter(Boolean)
+      .join("／");
+    lines.push(
+      `- ${item.page === undefined ? "" : `第 ${item.page} 頁：`}${markdown(item.detail)}${reference ? `（${markdown(reference)}）` : ""}`,
+    );
+  }
+  return lines;
+}

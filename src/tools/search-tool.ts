@@ -1,0 +1,47 @@
+import type {
+  SearchItem,
+  FollowUp,
+  PageRecord,
+  SearchOutcome,
+  SearchWindow,
+} from "../search.ts";
+
+export interface SearchTarget {
+  name: string;
+  url: string;
+}
+
+export interface Publisher {
+  name: string;
+  kind: "government" | "media";
+}
+
+export interface RunSource extends SearchTarget {
+  id: string;
+  publisher: Publisher | null;
+}
+
+export interface SourceDefinition {
+  id: string;
+  publisher: Publisher;
+  createTool(): SearchTool;
+}
+
+export type SearchEvidence =
+  PageRecord | { items: SearchItem[]; followUps: FollowUp[] };
+
+export interface ToolOutcome {
+  status: SearchOutcome["status"];
+  stopReason: SearchOutcome["stopReason"] | "coverage_unverified";
+  evidence: SearchEvidence[];
+}
+
+export interface SearchTool {
+  target: SearchTarget;
+  // Each record is persisted before the tool continues, including non-page evidence.
+  // Source read failures are partial outcomes. A failed checkpoint must propagate.
+  search(
+    window: SearchWindow,
+    record: (evidence: SearchEvidence) => void,
+  ): Promise<Omit<ToolOutcome, "evidence">>;
+}

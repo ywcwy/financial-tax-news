@@ -1,0 +1,77 @@
+export interface SearchWindow {
+  start: string;
+  end: string;
+  timeZone: string;
+}
+
+export function isDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return (
+    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  );
+}
+
+export function searchWindow(
+  start: string,
+  end: string,
+  timeZone: string,
+): SearchWindow {
+  if (!isDate(start) || !isDate(end) || start > end) {
+    throw new Error("請指定有效的 YYYY-MM-DD 日期，且起日不得晚於訖日。");
+  }
+  new Intl.DateTimeFormat("en", { timeZone });
+  return { start, end, timeZone };
+}
+
+export interface ListedItem {
+  title: string | null;
+  url: string | null;
+  publicationDateText: string;
+  rawDateText?: string;
+}
+
+export interface SearchItem {
+  title: string;
+  url: string;
+  publicationDate: string;
+  dateBasis: { field: string; raw: string } & (
+    { listingUrl: string; page: number } | { sourceUrl: string }
+  );
+}
+
+export type PageIssue =
+  | "read_failed"
+  | "repeated_page"
+  | "wrong_page"
+  | "listing_changed"
+  | "date_order_changed"
+  | "coverage_limited"
+  | "interrupted";
+type RowIssue = "missing_date" | "invalid_date" | "missing_title_or_url";
+
+export interface FollowUp {
+  page?: number;
+  reason: PageIssue | RowIssue | "coverage_unverified";
+  detail: string;
+  item?: ListedItem;
+}
+
+export interface PageRecord {
+  requested: number;
+  returned: number | null;
+  rows: number | null;
+  urls: number | null;
+  overlap: number | null;
+  newestDate: string | null;
+  oldestDate: string | null;
+  excluded: { afterWindow: number; beforeWindow: number; duplicate: number };
+  items: SearchItem[];
+  followUps: FollowUp[];
+}
+
+export interface SearchOutcome {
+  status: "complete" | "partial";
+  stopReason: "before_window" | "end_of_listing" | PageIssue;
+  pages: PageRecord[];
+}

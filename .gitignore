@@ -1,0 +1,20 @@
+node_modules/
+output/
+data/
+
+.DS_Store
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Search artifacts in custom output and data directories
+search.sqlite
+search.sqlite-journal
+search.sqlite-wal
+search.sqlite-shm
+search-report.md
+search-results.json
+search-report.md.*.tmp
+search-results.json.*.tmp
