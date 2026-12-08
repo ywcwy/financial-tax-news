@@ -3,6 +3,7 @@ import { isDate } from "../../search.ts";
 import type { SearchSource } from "./scan.ts";
 
 export const LAW_URL = "https://law-out.mof.gov.tw/";
+export const FSC_LAW_URL = "https://law.fsc.gov.tw/index.aspx?page=1";
 
 function dateFromRoc(value: string): string {
   const match = value.match(/^(\d{1,3})[.\/-](\d{1,2})[.\/-](\d{1,2})$/);
@@ -11,15 +12,19 @@ function dateFromRoc(value: string): string {
   return isDate(date) ? date : value;
 }
 
-export function createLawSource(request: typeof fetch = fetch): SearchSource {
+function createLawListingSource(
+  name: string,
+  listingUrl: string,
+  request: typeof fetch,
+): SearchSource {
   return {
-    name: "財政部主管法規共用系統「最新訊息」",
-    url: LAW_URL,
+    name,
+    url: listingUrl,
     dateField: "最新訊息列表／資料日期",
     coverageLimit:
       "來源僅顯示近三個月的資料，無法確認時間窗更早的部分；請另行補查。",
     async readPage(page) {
-      const url = new URL(LAW_URL);
+      const url = new URL(listingUrl);
       if (page > 1) url.searchParams.set("page", String(page));
       const response = await request(url, {
         signal: AbortSignal.timeout(20_000),
@@ -57,7 +62,7 @@ export function createLawSource(request: typeof fetch = fetch): SearchSource {
           let articleUrl: string | null = null;
           if (href) {
             try {
-              const parsed = new URL(href, LAW_URL);
+              const parsed = new URL(href, listingUrl);
               if (parsed.protocol === "http:" || parsed.protocol === "https:") {
                 parsed.hash = "";
                 articleUrl = parsed.href;
@@ -92,4 +97,22 @@ export function createLawSource(request: typeof fetch = fetch): SearchSource {
       return { number, totalPages, totalRows, rows };
     },
   };
+}
+
+export function createLawSource(request: typeof fetch = fetch): SearchSource {
+  return createLawListingSource(
+    "財政部主管法規共用系統「最新訊息」",
+    LAW_URL,
+    request,
+  );
+}
+
+export function createFscLawSource(
+  request: typeof fetch = fetch,
+): SearchSource {
+  return createLawListingSource(
+    "金管會主管法規共用系統「最新訊息」",
+    FSC_LAW_URL,
+    request,
+  );
 }
