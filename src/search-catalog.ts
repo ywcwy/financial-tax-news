@@ -1,4 +1,5 @@
 import { createBankingLawSource } from "./tools/paginated-listing/banking-law.ts";
+import { createFscBureauListingSource } from "./tools/paginated-listing/fsc-listing.ts";
 import { createFscNewsSource } from "./tools/paginated-listing/fsc-news.ts";
 import {
   createFscLawSource,
@@ -58,6 +59,30 @@ export const searchProfiles = [
         id: "sfb-bulletin",
         publisher: { kind: "government", name: "證券期貨局" },
         createTool: () => paginatedListingTool(createSfbBulletinSource()),
+      },
+      {
+        id: "ib-news",
+        publisher: { kind: "government", name: "保險局" },
+        createTool: () =>
+          paginatedListingTool(
+            createFscBureauListingSource({
+              name: "保險局「新聞稿」",
+              url: "https://www.ib.gov.tw/ch/home.jsp?id=239&parentpath=0%2C2%2C238",
+              dateField: "新聞稿列表／發布日期",
+            }),
+          ),
+      },
+      {
+        id: "ib-announcements",
+        publisher: { kind: "government", name: "保險局" },
+        createTool: () =>
+          paginatedListingTool(
+            createFscBureauListingSource({
+              name: "保險局「重要公告」",
+              url: "https://www.ib.gov.tw/ch/home.jsp?id=35&parentpath=0%2C2",
+              dateField: "重要公告列表／發布日期",
+            }),
+          ),
       },
     ],
   },
