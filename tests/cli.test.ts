@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+test("searches all nine sources by default and accepts one or more explicit sources via CLI", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-cli-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const offlineFetch = `data:text/javascript,${encodeURIComponent(
+    "globalThis.fetch = async () => new Response(null, { status: 503 });",
+  )}`;
+
+  function search(name: string, args: string[]) {
+    const outputDirectory = join(directory, name);
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--disable-warning=ExperimentalWarning",
+        "--import",
+        offlineFetch,
+        "src/cli.ts",
+        "--start",
+        "2026-12-02",
+        "--end",
+        "2026-12-08",
+        "--output",
+        outputDirectory,
+        ...args,
+      ],
+      { encoding: "utf8", timeout: 5_000 },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 2, result.stderr);
+    const output = JSON.parse(
+      readFileSync(join(outputDirectory, "search-results.json"), "utf8"),
+    );
+    assert.equal(output.status, "partial");
+    return output.sources.map(({ id }: { id: string }) => id);
+  }
+
+  assert.deepEqual(search("default", []), [
+    "news",
+    "law",
+    "fsc-law",
+    "banking-law",
+    "fsc-news",
+    "sfb-news",
+    "sfb-bulletin",
+    "ib-news",
+    "ib-announcements",
+  ]);
+  assert.deepEqual(search("single", ["--source", "banking-law"]), [
+    "banking-law",
+  ]);
+  assert.deepEqual(
+    search("multiple", ["--source", "ib-news", "--source", "fsc-news"]),
+    ["fsc-news", "ib-news"],
+  );
+});

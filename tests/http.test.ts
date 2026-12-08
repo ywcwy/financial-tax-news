@@ -50,6 +50,59 @@ async function stop(server: ReturnType<typeof createSearchServer>) {
   });
 }
 
+test("runs all nine default sources when an HTTP request only supplies dates", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-default-http-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const localFetch = globalThis.fetch;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(null, { status: 503 }),
+  );
+  const server = createSearchServer(directory);
+  try {
+    const base = await listen(server);
+    const accepted = await localFetch(`${base}/search-runs`, {
+      method: "POST",
+      body: JSON.stringify({ start: window.start, end: window.end }),
+    });
+    assert.equal(accepted.status, 202);
+    const path = accepted.headers.get("Location");
+    assert.ok(path);
+
+    const url = `${base}${path}/search-results.json`;
+    let output = await localFetch(url);
+    for (let i = 0; output.status === 409 && i < 25; i++) {
+      await setTimeout(20);
+      output = await localFetch(url);
+    }
+    assert.equal(output.status, 200);
+    const result = await output.json();
+    assert.equal(result.status, "partial");
+    assert.deepEqual(
+      result.sources.map(
+        ({ id, stopReason }: { id: string; stopReason: string }) => [
+          id,
+          stopReason,
+        ],
+      ),
+      [
+        ["news", "read_failed"],
+        ["law", "read_failed"],
+        ["fsc-law", "read_failed"],
+        ["banking-law", "read_failed"],
+        ["fsc-news", "read_failed"],
+        ["sfb-news", "read_failed"],
+        ["sfb-bulletin", "read_failed"],
+        ["ib-news", "read_failed"],
+        ["ib-announcements", "read_failed"],
+      ],
+    );
+  } finally {
+    await stop(server);
+  }
+});
+
 test("starts a search via HTTP, serves partial outputs and keeps them after restarting", async () => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-http-"));
   let releasePage!: () => void;

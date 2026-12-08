@@ -1,10 +1,10 @@
 # 財稅雷達
 
-公開內容搜尋服務。目前配置台灣財稅，支援財政部「本部新聞」及主管法規共用系統「最新訊息」。搜尋時不呼叫模型 API。
+公開內容搜尋服務。目前配置台灣財稅，涵蓋財政部、金管會、銀行局、證期局及保險局的九個公開欄目。搜尋時不呼叫模型 API。
 
 ## 規格
 
-- [財稅雷達搜尋規格](docs/specs/SPEC.md)
+- [財稅雷達搜尋規格與來源清單](docs/specs/SPEC.md)
 
 ## 開發
 
@@ -23,13 +23,13 @@ npm run search -- --start 2026-12-02 --end 2026-12-08 --output output
 
 輸出目錄包含 `search-report.md`、`search-results.json` 和保存搜尋紀錄的 `search.sqlite`。結束碼 `0` 表示所有選定來源都完成，`2` 表示部分完成，`1` 表示指令或輸出錯誤。
 
-用 `--source news` 只查本部新聞，或用 `--source law` 只查最新訊息。可重複傳入 `--source` 選取多個來源，例如 `--source news --source law`。來源依搜尋目錄的順序執行。
+用 `--source news` 只查財政部本部新聞，或用 `--source law` 只查財政部法規最新訊息。用 `npm run search -- --help` 查看所有來源 ID。可重複傳入 `--source` 選取多個來源，例如 `--source news --source law`。來源依搜尋目錄的順序執行。
 
 ```sh
 npm run search -- --source law --start 2026-11-21 --end 2026-11-27 --output output/law
 ```
 
-法規來源以列表「資料日期」篩選，保留民國日期原文。最新訊息只提供近三個月資料；若讀到末頁卻未跨過起日，報告標示部分完成，提醒另行補查。
+法規共用系統以列表「資料日期」篩選，銀行局金融法規使用列表「發文日期」。搜尋結果保留民國日期原文。財政部與金管會法規共用系統的「最新訊息」只提供近三個月資料。若讀到末頁卻未跨過起日，報告標示部分完成，提醒另行補查。
 
 預設服務位址為 `http://127.0.0.1:3000`。以下請求會搜尋所有支援來源。
 
@@ -54,7 +54,7 @@ JSON 的 `items` 包含各來源的搜尋結果，每筆保有發布者 `publish
 
 CLI 與 HTTP 共用[搜尋執行模組](src/search-runs.ts)，由該模組依[搜尋目錄](src/search-catalog.ts)選擇工具、依序執行並彙整結果。`npm run check` 執行型別與格式檢查，`npm test` 執行離線測試。
 
-`src/tools/` 集中放置[共用工具介面](src/tools/search-tool.ts)與各種工具的實作。目前的[分頁列表工具](src/tools/paginated-listing/index.ts)包含[翻頁與完成判準](src/tools/paginated-listing/scan.ts)，以及[本部新聞](src/tools/paginated-listing/mof.ts)、[最新訊息](src/tools/paginated-listing/law.ts)兩個來源轉接器。
+`src/tools/` 集中放置[共用工具介面](src/tools/search-tool.ts)與各種工具的實作。目前的[分頁列表工具](src/tools/paginated-listing/index.ts)包含[翻頁與完成判準](src/tools/paginated-listing/scan.ts)，以及各官網的列表轉接器。
 
 ## 容器部署
 
