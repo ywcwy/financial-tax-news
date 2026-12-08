@@ -1,3 +1,4 @@
+import { createBankingLawSource } from "./tools/paginated-listing/banking-law.ts";
 import {
   createFscLawSource,
   createLawSource,
@@ -32,6 +33,11 @@ export const searchProfiles = [
         id: "fsc-law",
         publisher: { kind: "government", name: "金融監督管理委員會" },
         createTool: () => paginatedListingTool(createFscLawSource()),
+      },
+      {
+        id: "banking-law",
+        publisher: { kind: "government", name: "銀行局" },
+        createTool: () => paginatedListingTool(createBankingLawSource()),
       },
     ],
   },
