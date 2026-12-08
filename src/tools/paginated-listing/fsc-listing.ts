@@ -13,6 +13,7 @@ interface ListingLayout {
   date: string;
   title: string;
   publisher?: string;
+  readTitle?(text: string, tooltip: string): string;
   readPagination($: CheerioAPI): Pagination;
 }
 
@@ -89,16 +90,15 @@ export function createFscListingSource(
             throw new Error("列表序號中斷，無法確認此頁內容完整。");
           }
           const anchor = row.find(layout.title).first();
+          const text = anchor.text().trim();
+          const tooltip = anchor.attr("title")?.trim() ?? "";
+          const title = layout.readTitle?.(text, tooltip) ?? (tooltip || text);
           const rawDateText = row.find(layout.date).text().trim();
           const publisher = layout.publisher
             ? row.find(layout.publisher).text().trim()
             : "";
           return {
-            title:
-              (anchor.attr("title")?.trim() || anchor.text().trim()).replace(
-                /\s+/g,
-                " ",
-              ) || null,
+            title: title.replace(/\s+/g, " ") || null,
             url: articleUrl(anchor.attr("href"), source.url),
             publicationDateText: dateFromRoc(rawDateText),
             rawDateText,
@@ -135,6 +135,14 @@ export function createFscBureauListingSource(
       ordinal: ".sort1",
       date: ".pdate1",
       title: ".ptitle1 a",
+      readTitle(text, tooltip) {
+        // New-window links can use the attachment filename as their tooltip.
+        const newWindowSuffix = /\s*[（(]開啟新視窗[）)]$/;
+        if (newWindowSuffix.test(tooltip)) {
+          return text || tooltip.replace(newWindowSuffix, "");
+        }
+        return tooltip || text;
+      },
       readPagination($) {
         const pages = $("nav .page")
           .text()
