@@ -5,6 +5,10 @@ import {
   createLawSource,
 } from "./tools/paginated-listing/law.ts";
 import { createMofSource } from "./tools/paginated-listing/mof.ts";
+import {
+  createSfbBulletinSource,
+  createSfbNewsSource,
+} from "./tools/paginated-listing/sfb-listings.ts";
 import { paginatedListingTool } from "./tools/paginated-listing/index.ts";
 import type { SourceDefinition } from "./tools/search-tool.ts";
 
@@ -44,6 +48,16 @@ export const searchProfiles = [
         id: "fsc-news",
         publisher: { kind: "government", name: "金融監督管理委員會" },
         createTool: () => paginatedListingTool(createFscNewsSource()),
+      },
+      {
+        id: "sfb-news",
+        publisher: { kind: "government", name: "證券期貨局" },
+        createTool: () => paginatedListingTool(createSfbNewsSource()),
+      },
+      {
+        id: "sfb-bulletin",
+        publisher: { kind: "government", name: "證券期貨局" },
+        createTool: () => paginatedListingTool(createSfbBulletinSource()),
       },
     ],
   },
