@@ -10,7 +10,7 @@ import {
 export interface ListingPage {
   number: number;
   totalPages: number;
-  totalRows: number;
+  totalRows?: number;
   rows: ListedItem[];
 }
 
@@ -46,7 +46,7 @@ export async function runSearch(
   const seenUrls = new Set<string>();
   const urlBatches = new Set<string>();
   let previousDate: string | null = null;
-  let initialTotal: number | undefined;
+  let initialTotals: Pick<ListingPage, "totalRows" | "totalPages"> | undefined;
 
   function record(page: PageRecord) {
     savePage(page);
@@ -107,7 +107,10 @@ export async function runSearch(
       );
     }
     urlBatches.add(batch);
-    initialTotal ??= listing.totalRows;
+    initialTotals ??= {
+      totalRows: listing.totalRows,
+      totalPages: listing.totalPages,
+    };
 
     let dateOrderChanged = false;
     for (const row of listing.rows) {
@@ -148,6 +151,7 @@ export async function runSearch(
           title: row.title,
           url: row.url,
           publicationDate: date,
+          ...(row.publisher && { publisher: row.publisher }),
           dateBasis: {
             field: source.dateField,
             raw: row.rawDateText ?? date,
@@ -158,11 +162,15 @@ export async function runSearch(
       }
     }
 
-    if (page.excluded.duplicate || listing.totalRows !== initialTotal) {
+    if (
+      page.excluded.duplicate ||
+      listing.totalRows !== initialTotals.totalRows ||
+      listing.totalPages !== initialTotals.totalPages
+    ) {
       return stop(
         page,
         "listing_changed",
-        "內容網址重複或列表總筆數變動，可能有內容移頁；請重新確認時間窗。",
+        "內容網址重複或列表總頁數、總筆數變動，可能有內容移頁；請重新確認時間窗。",
       );
     }
     if (dateOrderChanged) {
