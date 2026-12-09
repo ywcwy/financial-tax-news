@@ -152,6 +152,52 @@ test("uses the headline link when a result also has an image link and ignores br
   assert.deepEqual(result.followUps, []);
 });
 
+test("identifies each article separately when its listing date cannot be confirmed", async (t) => {
+  const directory = mkdtempSync(
+    join(tmpdir(), "tax-radar-udn-followup-items-"),
+  );
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const source = createUdnSource({
+    wait: async () => {},
+    topics: [{ id: "topic", name: "主題", keywords: ["關鍵字"] }],
+    request: async (input) => {
+      const url = new URL(String(input));
+      return url.pathname === "/robots.txt"
+        ? new Response("User-agent: financial-tax-news\\nAllow: /\\n")
+        : new Response(`
+            <p>共有 2 筆</p>
+            <div class="story-list__text"><a href="/news/story/1/111">第一篇無日期文章</a></div>
+            <div class="story-list__text"><a href="/news/story/1/222">第二篇無日期文章</a></div>
+          `);
+    },
+  });
+  const runs = openSearchRuns(directory, { sources: [source] });
+  t.after(runs.close);
+
+  const result = await runs.submit(window, { exportDirectory: directory })
+    .completion;
+
+  assert.equal(result.followUps.length, 3);
+  assert.deepEqual(
+    result.followUps
+      .filter(({ item }) => item)
+      .map(({ item }) => [item?.title, item?.url]),
+    [
+      ["第一篇無日期文章", "https://udn.com/news/story/1/111"],
+      ["第二篇無日期文章", "https://udn.com/news/story/1/222"],
+    ],
+  );
+  const report = readFileSync(join(directory, "search-report.md"), "utf8");
+  assert.match(
+    report,
+    /第一篇無日期文章／https:\/\/udn\.com\/news\/story\/1\/111/,
+  );
+  assert.match(
+    report,
+    /第二篇無日期文章／https:\/\/udn\.com\/news\/story\/1\/222/,
+  );
+});
+
 test("waits between requests to UDN", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-udn-pacing-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

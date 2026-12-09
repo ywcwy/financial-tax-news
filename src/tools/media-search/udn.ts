@@ -220,10 +220,15 @@ function evidenceItem(
   };
 }
 
-function followUp(detail: string, keyword: string): FollowUp {
+function followUp(
+  detail: string,
+  keyword: string,
+  item?: FollowUp["item"],
+): FollowUp {
   return {
     reason: "coverage_unverified",
     detail: `搜尋關鍵字「${keyword}」：${detail}`,
+    ...(item && { item }),
   };
 }
 
@@ -602,8 +607,21 @@ export function createUdnSearchTool({
             const followUps: FollowUp[] = [];
             for (const article of parsed.articles) {
               if (!article.title || !article.date) {
+                const missingFields = [
+                  !article.title && "標題",
+                  !article.date && "刊登日期",
+                ].filter(Boolean);
                 followUps.push(
-                  followUp("站內搜尋結果缺少標題或刊登日期。", keyword),
+                  followUp(
+                    `站內搜尋結果缺少${missingFields.join("與")}。`,
+                    keyword,
+                    {
+                      title: article.title || null,
+                      url: article.url,
+                      publicationDateText: article.rawDate,
+                      rawDateText: article.rawDate,
+                    },
+                  ),
                 );
                 continue;
               }
