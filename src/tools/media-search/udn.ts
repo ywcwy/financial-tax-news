@@ -13,6 +13,11 @@ import {
 } from "../../media-search-settings.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import { readRobots, robotsAllows } from "../robots.ts";
+import {
+  openUdnBrowserSession,
+  type UdnBrowserFactory,
+  type UdnBrowserSession,
+} from "./udn-browser.ts";
 import type {
   SearchEvidence,
   SearchTool,
@@ -24,6 +29,7 @@ export const UDN_SEARCH_URL = "https://udn.com/search/word/2/";
 export const UDN_USER_AGENT = "financial-tax-news/1.0";
 
 interface UdnOptions {
+  browserFactory?: UdnBrowserFactory;
   request?: typeof fetch;
   random?: () => number;
   wait?: (milliseconds: number) => Promise<void>;
@@ -183,7 +189,7 @@ function evidenceItem(
   article: ParsedArticle,
   keyword: string,
   topicIds: string[],
-  collectionMethod: "station_search" | "site_search",
+  collectionMethod: "station_search" | "browser_search" | "site_search",
   query: string,
   dateSourceUrl: string,
   reason?: string,
@@ -205,7 +211,9 @@ function evidenceItem(
       field:
         collectionMethod === "station_search"
           ? "聯合新聞網搜尋結果／刊登日期"
-          : "聯合新聞網原文／刊登日期",
+          : collectionMethod === "browser_search"
+            ? "聯合新聞網瀏覽器載入搜尋結果／刊登日期"
+            : "聯合新聞網原文／刊登日期",
       raw: article.rawDate,
       sourceUrl: dateSourceUrl,
     },
@@ -222,7 +230,8 @@ function followUp(detail: string, keyword: string): FollowUp {
 function keywordEvidence(
   keyword: string,
   topicIds: string[],
-  collectionMethod: "station_search" | "site_search" | "not_run",
+  collectionMethod:
+    "station_search" | "browser_search" | "site_search" | "not_run",
   query: string,
   items: SearchItem[] = [],
   followUps: FollowUp[] = [],
@@ -370,6 +379,7 @@ async function articleFromSiteSearch(
 }
 
 export function createUdnSearchTool({
+  browserFactory = openUdnBrowserSession,
   request = fetch,
   random = Math.random,
   wait = (milliseconds) =>
@@ -379,18 +389,18 @@ export function createUdnSearchTool({
   userAgent = UDN_USER_AGENT,
 }: UdnOptions = {}): SearchTool {
   let hasSentRequest = false;
-  const sendRequest: typeof fetch = async (input, init) => {
+  const waitBetweenRequests = async () => {
     if (hasSentRequest) {
       const delay =
         1_000 +
         Math.floor(Math.max(0, Math.min(1 - Number.EPSILON, random())) * 2_001);
       await wait(delay);
     }
-    try {
-      return await request(input, init);
-    } finally {
-      hasSentRequest = true;
-    }
+    hasSentRequest = true;
+  };
+  const sendRequest: typeof fetch = async (input, init) => {
+    await waitBetweenRequests();
+    return request(input, init);
   };
   return {
     target: {
@@ -398,66 +408,245 @@ export function createUdnSearchTool({
       url: UDN_SEARCH_URL,
     },
     async search(window, record) {
-      const allKeywords = uniqueMediaKeywords(topics);
-      const evidence: SearchEvidence[] = [];
-      const save = (entry: SearchEvidence) => {
-        record(entry);
-        evidence.push(entry);
-      };
-      let robots: string;
+      let browserSession: UdnBrowserSession | undefined;
       try {
-        robots = await readRobots("https://udn.com", sendRequest, userAgent);
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        save({
-          items: [],
-          followUps: [followUp(`無法讀取 robots.txt：${detail}`, "全部關鍵字")],
-        });
-        return { status: "partial", stopReason: "coverage_unverified" };
-      }
-
-      const pending: PendingKeyword[] = [];
-      const failures: string[] = [];
-      for (const { keyword, topicIds } of allKeywords) {
-        const url = searchUrl(keyword);
-        if (!robotsAllows(robots, url, userAgent)) {
-          if (allKeywords.length > 1) {
-            save({
-              items: [],
-              followUps: [
-                followUp(
-                  `robots.txt 禁止站內搜尋路徑，影響全部 ${allKeywords.length} 個關鍵字；大量 site: 補查前須由使用者決定。`,
-                  keyword,
-                ),
-              ],
-            });
-            return { status: "partial", stopReason: "coverage_unverified" };
-          }
-          pending.push({
-            keyword,
-            topicIds,
-            reason: "robots.txt 禁止站內搜尋路徑。",
+        const allKeywords = uniqueMediaKeywords(topics);
+        const evidence: SearchEvidence[] = [];
+        const save = (entry: SearchEvidence) => {
+          record(entry);
+          evidence.push(entry);
+        };
+        let robots: string;
+        try {
+          robots = await readRobots("https://udn.com", sendRequest, userAgent);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          save({
+            items: [],
+            followUps: [
+              followUp(`無法讀取 robots.txt：${detail}`, "全部關鍵字"),
+            ],
           });
-          save(
-            keywordEvidence(
+          return { status: "partial", stopReason: "coverage_unverified" };
+        }
+
+        const pending: PendingKeyword[] = [];
+        const failures: string[] = [];
+        for (const { keyword, topicIds } of allKeywords) {
+          const url = searchUrl(keyword);
+          if (!robotsAllows(robots, url, userAgent)) {
+            if (allKeywords.length > 1) {
+              save({
+                items: [],
+                followUps: [
+                  followUp(
+                    `robots.txt 禁止站內搜尋路徑，影響全部 ${allKeywords.length} 個關鍵字；大量 site: 補查前須由使用者決定。`,
+                    keyword,
+                  ),
+                ],
+              });
+              return { status: "partial", stopReason: "coverage_unverified" };
+            }
+            pending.push({
               keyword,
               topicIds,
-              "not_run",
-              url.href,
-              [],
-              [],
-              "robots.txt 禁止站內搜尋路徑。",
-            ),
-          );
-          continue;
-        }
-        try {
-          const { response, text } = await responseText(
-            sendRequest,
-            url,
-            userAgent,
-          );
-          if (!response.ok) {
+              reason: "robots.txt 禁止站內搜尋路徑。",
+            });
+            save(
+              keywordEvidence(
+                keyword,
+                topicIds,
+                "not_run",
+                url.href,
+                [],
+                [],
+                "robots.txt 禁止站內搜尋路徑。",
+              ),
+            );
+            continue;
+          }
+          try {
+            const { response, text } = await responseText(
+              sendRequest,
+              url,
+              userAgent,
+            );
+            if (!response.ok) {
+              const refreshed = await refreshRobots(sendRequest, userAgent);
+              if (!refreshed.text) {
+                save(
+                  keywordEvidence(
+                    keyword,
+                    topicIds,
+                    "station_search",
+                    url.href,
+                    [],
+                    [
+                      followUp(
+                        `站內搜尋回傳 HTTP ${response.status}，重新讀取 robots.txt 失敗：${refreshed.error}`,
+                        keyword,
+                      ),
+                    ],
+                    `HTTP ${response.status}；robots.txt 狀態無法重新確認。`,
+                  ),
+                );
+                return { status: "partial", stopReason: "coverage_unverified" };
+              }
+              robots = refreshed.text;
+              if (!robotsAllows(robots, url, userAgent)) {
+                if (allKeywords.length > 1) {
+                  save(
+                    keywordEvidence(
+                      keyword,
+                      topicIds,
+                      "station_search",
+                      url.href,
+                      [],
+                      [
+                        followUp(
+                          `站內搜尋回傳 HTTP ${response.status}，重新讀取的 robots.txt 禁止路徑；可能影響全部 ${allKeywords.length} 個關鍵字，已停止等待使用者決定。`,
+                          keyword,
+                        ),
+                      ],
+                      `HTTP ${response.status}；robots.txt 禁止該路徑。`,
+                    ),
+                  );
+                  return {
+                    status: "partial",
+                    stopReason: "coverage_unverified",
+                  };
+                }
+                pending.push({
+                  keyword,
+                  topicIds,
+                  reason: `站內搜尋回傳 HTTP ${response.status}，且 robots.txt 禁止該路徑。`,
+                });
+                save(
+                  keywordEvidence(
+                    keyword,
+                    topicIds,
+                    "station_search",
+                    url.href,
+                    [],
+                    [],
+                    `HTTP ${response.status}；robots.txt 禁止該路徑。`,
+                  ),
+                );
+                continue;
+              }
+              failures.push(keyword);
+              pending.push({
+                keyword,
+                topicIds,
+                reason: `站內搜尋回傳 HTTP ${response.status}。`,
+              });
+              save(
+                keywordEvidence(
+                  keyword,
+                  topicIds,
+                  "station_search",
+                  url.href,
+                  [],
+                  [],
+                  `HTTP ${response.status}。`,
+                ),
+              );
+              if (failures.length > 1) {
+                save(
+                  keywordEvidence(
+                    keyword,
+                    topicIds,
+                    "not_run",
+                    queryForBulkFallback(allKeywords.length),
+                    [],
+                    [
+                      followUp(
+                        "多個關鍵字的站內搜尋均受阻，可能需要大量 site: 補查；已停止並等待使用者決定。",
+                        keyword,
+                      ),
+                    ],
+                    "停止自動批次補查，等待使用者決定。",
+                  ),
+                );
+                return { status: "partial", stopReason: "coverage_unverified" };
+              }
+              continue;
+            }
+            let parsed = parseSearchPage(text, url);
+            let browserExhausted = false;
+            const browserAttempted = parsed.needsContinuation;
+            let browserFailure: string | undefined;
+            if (parsed.needsContinuation) {
+              try {
+                browserSession ??= await browserFactory(
+                  userAgent,
+                  waitBetweenRequests,
+                );
+                await waitBetweenRequests();
+                const browserResult = await browserSession.load(
+                  url,
+                  window.start,
+                );
+                parsed = parseSearchPage(browserResult.html, url);
+                browserExhausted = browserResult.exhausted;
+                browserFailure = browserResult.detail;
+              } catch (error) {
+                browserFailure = (
+                  error instanceof Error ? error.message : String(error)
+                )
+                  .split("\n", 1)[0]
+                  ?.slice(0, 300);
+              }
+            }
+            const windowItems: SearchItem[] = [];
+            const followUps: FollowUp[] = [];
+            for (const article of parsed.articles) {
+              if (!article.title || !article.date) {
+                followUps.push(
+                  followUp("站內搜尋結果缺少標題或刊登日期。", keyword),
+                );
+                continue;
+              }
+              if (article.date < window.start || article.date > window.end)
+                continue;
+              windowItems.push(
+                evidenceItem(
+                  article,
+                  keyword,
+                  topicIds,
+                  browserAttempted ? "browser_search" : "station_search",
+                  keyword,
+                  url.href,
+                ),
+              );
+            }
+            const reason =
+              parsed.needsContinuation && !browserExhausted
+                ? `瀏覽器載入後仍無法確認完整結果。${browserFailure ? ` ${browserFailure}` : ""}`
+                : !parsed.articles.length && !parsed.empty
+                  ? "站內搜尋回應沒有可辨識的結果清單。"
+                  : followUps.length
+                    ? "站內搜尋結果缺少標題或刊登日期。"
+                    : undefined;
+            if (reason) {
+              pending.push({
+                keyword,
+                topicIds,
+                reason,
+              });
+            }
+            save(
+              keywordEvidence(
+                keyword,
+                topicIds,
+                browserAttempted ? "browser_search" : "station_search",
+                url.href,
+                windowItems,
+                followUps,
+                reason,
+              ),
+            );
+          } catch (error) {
             const refreshed = await refreshRobots(sendRequest, userAgent);
             if (!refreshed.text) {
               save(
@@ -469,11 +658,11 @@ export function createUdnSearchTool({
                   [],
                   [
                     followUp(
-                      `站內搜尋回傳 HTTP ${response.status}，重新讀取 robots.txt 失敗：${refreshed.error}`,
+                      `站內搜尋失敗，重新讀取 robots.txt 失敗：${refreshed.error}`,
                       keyword,
                     ),
                   ],
-                  `HTTP ${response.status}；robots.txt 狀態無法重新確認。`,
+                  "robots.txt 狀態無法重新確認。",
                 ),
               );
               return { status: "partial", stopReason: "coverage_unverified" };
@@ -481,28 +670,21 @@ export function createUdnSearchTool({
             robots = refreshed.text;
             if (!robotsAllows(robots, url, userAgent)) {
               if (allKeywords.length > 1) {
-                save(
-                  keywordEvidence(
-                    keyword,
-                    topicIds,
-                    "station_search",
-                    url.href,
-                    [],
-                    [
-                      followUp(
-                        `站內搜尋回傳 HTTP ${response.status}，重新讀取的 robots.txt 禁止路徑；可能影響全部 ${allKeywords.length} 個關鍵字，已停止等待使用者決定。`,
-                        keyword,
-                      ),
-                    ],
-                    `HTTP ${response.status}；robots.txt 禁止該路徑。`,
-                  ),
-                );
+                save({
+                  items: [],
+                  followUps: [
+                    followUp(
+                      `站內搜尋失敗且重新讀取的 robots.txt 禁止路徑；可能影響全部 ${allKeywords.length} 個關鍵字，已停止等待使用者決定。`,
+                      keyword,
+                    ),
+                  ],
+                });
                 return { status: "partial", stopReason: "coverage_unverified" };
               }
               pending.push({
                 keyword,
                 topicIds,
-                reason: `站內搜尋回傳 HTTP ${response.status}，且 robots.txt 禁止該路徑。`,
+                reason: `站內搜尋失敗且 robots.txt 禁止路徑：${error instanceof Error ? error.message : String(error)}`,
               });
               save(
                 keywordEvidence(
@@ -512,7 +694,7 @@ export function createUdnSearchTool({
                   url.href,
                   [],
                   [],
-                  `HTTP ${response.status}；robots.txt 禁止該路徑。`,
+                  "robots.txt 禁止該路徑。",
                 ),
               );
               continue;
@@ -521,7 +703,7 @@ export function createUdnSearchTool({
             pending.push({
               keyword,
               topicIds,
-              reason: `站內搜尋回傳 HTTP ${response.status}。`,
+              reason: `站內搜尋失敗：${error instanceof Error ? error.message : String(error)}`,
             });
             save(
               keywordEvidence(
@@ -531,7 +713,7 @@ export function createUdnSearchTool({
                 url.href,
                 [],
                 [],
-                `HTTP ${response.status}。`,
+                `站內搜尋失敗：${error instanceof Error ? error.message : String(error)}`,
               ),
             );
             if (failures.length > 1) {
@@ -553,275 +735,145 @@ export function createUdnSearchTool({
               );
               return { status: "partial", stopReason: "coverage_unverified" };
             }
-            continue;
-          }
-          const parsed = parseSearchPage(text, url);
-          const windowItems: SearchItem[] = [];
-          const followUps: FollowUp[] = [];
-          for (const article of parsed.articles) {
-            if (!article.title || !article.date) {
-              followUps.push(
-                followUp("站內搜尋結果缺少標題或刊登日期。", keyword),
-              );
-              continue;
-            }
-            if (article.date < window.start || article.date > window.end)
-              continue;
-            windowItems.push(
-              evidenceItem(
-                article,
-                keyword,
-                topicIds,
-                "station_search",
-                keyword,
-                url.href,
-              ),
-            );
-          }
-          const reason = parsed.needsContinuation
-            ? "站內搜尋頁需要操作續載，無法確認完整結果。"
-            : !parsed.articles.length && !parsed.empty
-              ? "站內搜尋回應沒有可辨識的結果清單。"
-              : followUps.length
-                ? "站內搜尋結果缺少標題或刊登日期。"
-                : undefined;
-          if (reason) {
-            pending.push({
-              keyword,
-              topicIds,
-              reason,
-            });
-          }
-          save(
-            keywordEvidence(
-              keyword,
-              topicIds,
-              "station_search",
-              url.href,
-              windowItems,
-              followUps,
-              reason,
-            ),
-          );
-        } catch (error) {
-          const refreshed = await refreshRobots(sendRequest, userAgent);
-          if (!refreshed.text) {
-            save(
-              keywordEvidence(
-                keyword,
-                topicIds,
-                "station_search",
-                url.href,
-                [],
-                [
-                  followUp(
-                    `站內搜尋失敗，重新讀取 robots.txt 失敗：${refreshed.error}`,
-                    keyword,
-                  ),
-                ],
-                "robots.txt 狀態無法重新確認。",
-              ),
-            );
-            return { status: "partial", stopReason: "coverage_unverified" };
-          }
-          robots = refreshed.text;
-          if (!robotsAllows(robots, url, userAgent)) {
-            if (allKeywords.length > 1) {
-              save({
-                items: [],
-                followUps: [
-                  followUp(
-                    `站內搜尋失敗且重新讀取的 robots.txt 禁止路徑；可能影響全部 ${allKeywords.length} 個關鍵字，已停止等待使用者決定。`,
-                    keyword,
-                  ),
-                ],
-              });
-              return { status: "partial", stopReason: "coverage_unverified" };
-            }
-            pending.push({
-              keyword,
-              topicIds,
-              reason: `站內搜尋失敗且 robots.txt 禁止路徑：${error instanceof Error ? error.message : String(error)}`,
-            });
-            save(
-              keywordEvidence(
-                keyword,
-                topicIds,
-                "station_search",
-                url.href,
-                [],
-                [],
-                "robots.txt 禁止該路徑。",
-              ),
-            );
-            continue;
-          }
-          failures.push(keyword);
-          pending.push({
-            keyword,
-            topicIds,
-            reason: `站內搜尋失敗：${error instanceof Error ? error.message : String(error)}`,
-          });
-          save(
-            keywordEvidence(
-              keyword,
-              topicIds,
-              "station_search",
-              url.href,
-              [],
-              [],
-              `站內搜尋失敗：${error instanceof Error ? error.message : String(error)}`,
-            ),
-          );
-          if (failures.length > 1) {
-            save(
-              keywordEvidence(
-                keyword,
-                topicIds,
-                "not_run",
-                queryForBulkFallback(allKeywords.length),
-                [],
-                [
-                  followUp(
-                    "多個關鍵字的站內搜尋均受阻，可能需要大量 site: 補查；已停止並等待使用者決定。",
-                    keyword,
-                  ),
-                ],
-                "停止自動批次補查，等待使用者決定。",
-              ),
-            );
-            return { status: "partial", stopReason: "coverage_unverified" };
           }
         }
-      }
 
-      if (pending.length > 1) {
-        save(
-          keywordEvidence(
-            "全部關鍵字",
-            [],
-            "not_run",
-            queryForBulkFallback(pending.length),
-            [],
-            [
-              followUp(
-                `${pending.length} 個關鍵字需要補查，將形成大量 site: 查詢；已停止並等待使用者決定。`,
-                "全部關鍵字",
-              ),
-            ],
-            "停止自動批次補查，等待使用者決定。",
-          ),
-        );
-        return { status: "partial", stopReason: "coverage_unverified" };
-      }
-
-      for (const entry of pending) {
-        const query = `site:${UDN_HOST} ${entry.keyword}`;
-        try {
-          robots = await readRobots("https://udn.com", sendRequest, userAgent);
-        } catch (error) {
-          save({
-            items: [],
-            followUps: [
-              followUp(
-                `補查前重新讀取 robots.txt 失敗：${error instanceof Error ? error.message : String(error)}`,
-                entry.keyword,
-              ),
-            ],
-          });
-          continue;
-        }
-        if (!siteSearch) {
+        if (pending.length > 1) {
           save(
             keywordEvidence(
-              entry.keyword,
-              entry.topicIds,
-              "site_search",
-              query,
+              "全部關鍵字",
+              [],
+              "not_run",
+              queryForBulkFallback(pending.length),
               [],
               [
                 followUp(
-                  `${entry.reason} 尚未設定網路搜尋供應者，無法執行「${query}」。`,
-                  entry.keyword,
+                  `${pending.length} 個關鍵字需要補查，將形成大量 site: 查詢；已停止並等待使用者決定。`,
+                  "全部關鍵字",
                 ),
               ],
-              entry.reason,
+              "停止自動批次補查，等待使用者決定。",
             ),
           );
-          continue;
+          return { status: "partial", stopReason: "coverage_unverified" };
         }
-        try {
-          const candidates = await siteSearch.search(query);
-          const items: SearchItem[] = [];
-          const followUps: FollowUp[] = [];
-          const seenCandidateUrls = new Set<string>();
-          for (const candidate of candidates) {
-            if (seenCandidateUrls.has(candidate.url)) continue;
-            seenCandidateUrls.add(candidate.url);
-            const confirmed = await articleFromSiteSearch(
-              candidate,
-              sendRequest,
-              userAgent,
-              robots,
-              window,
-              entry.keyword,
-              entry.topicIds,
-              query,
-              entry.reason,
-            );
-            if (confirmed.item) items.push(confirmed.item);
-            if (confirmed.issue) followUps.push(confirmed.issue);
-          }
-          if (!candidates.length) {
-            followUps.push(
-              followUp("site: 查詢沒有可核實的原文線索。", entry.keyword),
-            );
-          }
-          save(
-            keywordEvidence(
-              entry.keyword,
-              entry.topicIds,
-              "site_search",
-              query,
-              items,
-              followUps,
-              entry.reason,
-            ),
-          );
-        } catch (error) {
-          let robotsDetail = "";
+
+        for (const entry of pending) {
+          const query = `site:${UDN_HOST} ${entry.keyword}`;
           try {
             robots = await readRobots(
               "https://udn.com",
               sendRequest,
               userAgent,
             );
-          } catch (robotsError) {
-            robotsDetail = ` 重新讀取 robots.txt 失敗：${robotsError instanceof Error ? robotsError.message : String(robotsError)}`;
-          }
-          save(
-            keywordEvidence(
-              entry.keyword,
-              entry.topicIds,
-              "site_search",
-              query,
-              [],
-              [
+          } catch (error) {
+            save({
+              items: [],
+              followUps: [
                 followUp(
-                  `site: 補查失敗：${error instanceof Error ? error.message : String(error)}。已重新檢查 UDN robots.txt。${robotsDetail}`,
+                  `補查前重新讀取 robots.txt 失敗：${error instanceof Error ? error.message : String(error)}`,
                   entry.keyword,
                 ),
               ],
-              entry.reason,
-            ),
-          );
+            });
+            continue;
+          }
+          if (!siteSearch) {
+            save(
+              keywordEvidence(
+                entry.keyword,
+                entry.topicIds,
+                "site_search",
+                query,
+                [],
+                [
+                  followUp(
+                    `${entry.reason} 尚未設定網路搜尋供應者，無法執行「${query}」。`,
+                    entry.keyword,
+                  ),
+                ],
+                entry.reason,
+              ),
+            );
+            continue;
+          }
+          try {
+            const candidates = await siteSearch.search(query);
+            const items: SearchItem[] = [];
+            const followUps: FollowUp[] = [];
+            const seenCandidateUrls = new Set<string>();
+            for (const candidate of candidates) {
+              if (seenCandidateUrls.has(candidate.url)) continue;
+              seenCandidateUrls.add(candidate.url);
+              const confirmed = await articleFromSiteSearch(
+                candidate,
+                sendRequest,
+                userAgent,
+                robots,
+                window,
+                entry.keyword,
+                entry.topicIds,
+                query,
+                entry.reason,
+              );
+              if (confirmed.item) items.push(confirmed.item);
+              if (confirmed.issue) followUps.push(confirmed.issue);
+            }
+            if (!candidates.length) {
+              followUps.push(
+                followUp("site: 查詢沒有可核實的原文線索。", entry.keyword),
+              );
+            }
+            save(
+              keywordEvidence(
+                entry.keyword,
+                entry.topicIds,
+                "site_search",
+                query,
+                items,
+                followUps,
+                entry.reason,
+              ),
+            );
+          } catch (error) {
+            let robotsDetail = "";
+            try {
+              robots = await readRobots(
+                "https://udn.com",
+                sendRequest,
+                userAgent,
+              );
+            } catch (robotsError) {
+              robotsDetail = ` 重新讀取 robots.txt 失敗：${robotsError instanceof Error ? robotsError.message : String(robotsError)}`;
+            }
+            save(
+              keywordEvidence(
+                entry.keyword,
+                entry.topicIds,
+                "site_search",
+                query,
+                [],
+                [
+                  followUp(
+                    `site: 補查失敗：${error instanceof Error ? error.message : String(error)}。已重新檢查 UDN robots.txt。${robotsDetail}`,
+                    entry.keyword,
+                  ),
+                ],
+                entry.reason,
+              ),
+            );
+          }
         }
+        const hasFollowUps = evidence.some(
+          (entry) => entry.followUps.length > 0,
+        );
+        return {
+          status: hasFollowUps ? "partial" : "complete",
+          stopReason: hasFollowUps ? "coverage_unverified" : "end_of_listing",
+        };
+      } finally {
+        await browserSession?.close();
       }
-      const hasFollowUps = evidence.some((entry) => entry.followUps.length > 0);
-      return {
-        status: hasFollowUps ? "partial" : "complete",
-        stopReason: hasFollowUps ? "coverage_unverified" : "end_of_listing",
-      };
     },
   };
 }

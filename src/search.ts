@@ -58,7 +58,7 @@ export interface SearchItem {
 export interface KeywordMatch {
   keyword: string;
   topicIds: string[];
-  collectionMethod: "station_search" | "site_search";
+  collectionMethod: "station_search" | "browser_search" | "site_search";
   query?: string;
   reason?: string;
 }

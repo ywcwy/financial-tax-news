@@ -181,6 +181,58 @@ test("waits between requests to UDN", async (t) => {
   assert.deepEqual(waits, [2_000, 2_000]);
 });
 
+test("opens the same keyword URL in a browser and uses its fully loaded results", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-udn-browser-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  let loadedUrl: URL | undefined;
+  let loadedStartDate = "";
+  let loadedUserAgent = "";
+  let closed = false;
+  const source = createUdnSource({
+    wait: async () => {},
+    topics: [{ id: "income-tax", name: "所得稅", keywords: ["綜合所得稅"] }],
+    browserFactory: async (userAgent) => {
+      loadedUserAgent = userAgent;
+      return {
+        async load(url, startDate) {
+          loadedUrl = url;
+          loadedStartDate = startDate;
+          return { html: searchPage(), exhausted: true };
+        },
+        async close() {
+          closed = true;
+        },
+      };
+    },
+    request: async (input) => {
+      const url = new URL(String(input));
+      return url.pathname === "/robots.txt"
+        ? new Response("User-agent: financial-tax-news\\nAllow: /\\n")
+        : new Response('<p>找到 2 筆</p><div class="load-more">載入更多</div>');
+    },
+  });
+  const runs = openSearchRuns(directory, { sources: [source] });
+  t.after(runs.close);
+
+  const result = await runs.submit(window).completion;
+
+  assert.equal(
+    loadedUrl?.href,
+    "https://udn.com/search/word/2/%E7%B6%9C%E5%90%88%E6%89%80%E5%BE%97%E7%A8%85",
+  );
+  assert.equal(loadedStartDate, "2026-12-02");
+  assert.equal(loadedUserAgent, "financial-tax-news/1.0");
+  assert.equal(closed, true);
+  assert.equal(result.status, "complete");
+  assert.equal(result.items.length, 2);
+  assert.equal(result.keywordSearches?.[0]?.collectionMethod, "browser_search");
+  assert.equal(
+    result.items[0]?.keywordMatches?.[0]?.collectionMethod,
+    "browser_search",
+  );
+  assert.deepEqual(result.followUps, []);
+});
+
 test("uses a targeted site search only for one incomplete keyword and confirms the article date", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-udn-fallback-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -191,6 +243,9 @@ test("uses a targeted site search only for one incomplete keyword and confirms t
   const siteQueries: string[] = [];
   const source = createUdnSource({
     wait: async () => {},
+    browserFactory: async () => {
+      throw new Error("browser unavailable in test");
+    },
     topics,
     request: async (input) => {
       const url = new URL(String(input));
@@ -239,7 +294,7 @@ test("uses a targeted site search only for one incomplete keyword and confirms t
       topicIds: ["inheritance-gift-tax"],
       collectionMethod: "site_search",
       query: "site:udn.com 遺產稅",
-      reason: "站內搜尋頁需要操作續載，無法確認完整結果。",
+      reason: "瀏覽器載入後仍無法確認完整結果。 browser unavailable in test",
     },
   ]);
   assert.deepEqual(
@@ -249,7 +304,7 @@ test("uses a targeted site search only for one incomplete keyword and confirms t
     ]),
     [
       [
-        "station_search",
+        "browser_search",
         "https://udn.com/search/word/2/%E9%81%BA%E7%94%A2%E7%A8%85",
       ],
       ["site_search", "site:udn.com 遺產稅"],
@@ -266,6 +321,9 @@ test("refreshes UDN robots rules when the site-search provider fails", async (t)
   let robotsReads = 0;
   const source = createUdnSource({
     wait: async () => {},
+    browserFactory: async () => {
+      throw new Error("browser unavailable in test");
+    },
     topics,
     request: async (input) => {
       const url = new URL(String(input));

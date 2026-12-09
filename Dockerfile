@@ -1,7 +1,11 @@
 FROM node:22-bookworm-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && mkdir /data && chown node:node /data
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN npm ci --omit=dev \
+  && npx playwright install --with-deps chromium \
+  && mkdir /data \
+  && chown -R node:node /data /ms-playwright
 COPY src/ ./src/
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DATA_DIR=/data
 USER node

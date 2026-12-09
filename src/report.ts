@@ -208,7 +208,7 @@ function sourceReport({ source, outcome }: CompletedSource): string[] {
     for (const item of matchedItems) {
       for (const match of item.keywordMatches ?? []) {
         lines.push(
-          `| ${markdown(item.title)} | ${item.publicationDate} | ${markdown(match.keyword)} | ${match.collectionMethod === "site_search" ? "site 搜尋" : "站內搜尋"} | ${markdown(match.query ?? match.keyword)} | ${markdown(match.reason ?? "—")} |`,
+          `| ${markdown(item.title)} | ${item.publicationDate} | ${markdown(match.keyword)} | ${match.collectionMethod === "site_search" ? "site 搜尋" : match.collectionMethod === "browser_search" ? "瀏覽器續載" : "站內搜尋"} | ${markdown(match.query ?? match.keyword)} | ${markdown(match.reason ?? "—")} |`,
         );
       }
     }

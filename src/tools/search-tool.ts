@@ -35,7 +35,8 @@ export type SearchEvidence =
       search?: {
         keyword: string;
         topicIds: string[];
-        collectionMethod: "station_search" | "site_search" | "not_run";
+        collectionMethod:
+          "station_search" | "browser_search" | "site_search" | "not_run";
         query: string;
         reason?: string;
       };
