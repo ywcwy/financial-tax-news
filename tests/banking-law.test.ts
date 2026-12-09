@@ -103,6 +103,27 @@ test("flags a changed banking law page total", async (t) => {
   assert.equal(result.items.length, 10);
 });
 
+test("marks a fragment-only banking law link as an incomplete row", async (t) => {
+  const malformedPage = firstPage.replace(
+    'href="NewsContent.aspx?msgid=1#content"',
+    'href="#content"',
+  );
+  t.mock.method(globalThis, "fetch", async () => new Response(malformedPage));
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-banking-test-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const runs = openSearchRuns(directory);
+  const result = await runs
+    .submit(window, { sourceIds: ["banking-law"] })
+    .completion.finally(runs.close);
+
+  assert.equal(result.status, "partial");
+  assert.equal(result.items.length, 9);
+  assert.equal(result.followUps[0].page, 1);
+  assert.equal(result.followUps[0].reason, "missing_title_or_url");
+  assert.equal(result.followUps[0].sourceId, "banking-law");
+  assert.equal(result.followUps[0].item?.url, null);
+});
+
 test("exports confirmed banking law results when the second page fails", async (t) => {
   t.mock.method(globalThis, "fetch", async (url: URL | string) =>
     String(url) === firstPageUrl

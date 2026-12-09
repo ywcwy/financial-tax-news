@@ -1,15 +1,13 @@
 import { load } from "cheerio";
-import { isDate } from "../../search.ts";
+import { dateFromRoc } from "../../search.ts";
 import type { SearchSource } from "./scan.ts";
 
 const bankingLawUrl = "https://law.banking.gov.tw/Chi/default.aspx";
 const pageSize = 10;
 
 function publicationDate(rawDate: string): string {
-  const match = rawDate.match(/^(\d{1,3})\.(\d{1,2})\.(\d{1,2})$/);
-  if (!match) return rawDate;
-  const date = `${Number(match[1]) + 1911}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`;
-  return isDate(date) ? date : rawDate;
+  if (!/^\d{1,3}\.\d{1,2}\.\d{1,2}$/.test(rawDate)) return rawDate;
+  return dateFromRoc(rawDate);
 }
 
 export function createBankingLawSource(
@@ -63,7 +61,8 @@ export function createBankingLawSource(
           const rawDateText = $(cells[1]).text().trim();
           const anchor = $(cells[3]).find("a").first();
           const href = anchor.attr("href")?.trim();
-          const articleUrl = href ? URL.parse(href, url) : null;
+          const articleUrl =
+            href && !href.startsWith("#") ? URL.parse(href, url) : null;
           if (articleUrl) articleUrl.hash = "";
           return {
             ordinal,
