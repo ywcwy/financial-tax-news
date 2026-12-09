@@ -107,6 +107,49 @@ test("searches every unique keyword once and keeps topic matches in separate med
   );
 });
 
+test("uses the headline link when a result also has an image link and ignores breaking-news links", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-udn-result-links-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const topics = [
+    { id: "income-tax", name: "所得稅", keywords: ["綜合所得稅"] },
+  ];
+  const source = createUdnSource({
+    topics,
+    request: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/robots.txt") {
+        return new Response("User-agent: financial-tax-news\\nAllow: /\\n");
+      }
+      return new Response(`
+        <p>共有 1 筆</p>
+        <div class="breaking-news"><a href="/news/story/7005/999999">15:01</a></div>
+        <aside class="wrapper-aside__container">
+          <a href="/news/story/7320/888888">側欄熱門新聞</a>
+        </aside>
+        <div class="story-list__news">
+          <a href="/news/story/6656/123456"><img src="/photo.jpg"></a>
+          <time datetime="2026-12-05 10:00"></time>
+        </div>
+        <div class="story-list__text">
+          <a href="/news/story/6656/123456">搜尋命中的文章標題</a>
+        </div>
+      `);
+    },
+    userAgent: "financial-tax-news",
+  });
+  const runs = openSearchRuns(directory, { sources: [source] });
+  t.after(runs.close);
+
+  const result = await runs.submit(window).completion;
+
+  assert.equal(result.status, "complete");
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0]?.title, "搜尋命中的文章標題");
+  assert.equal(result.items[0]?.url, "https://udn.com/news/story/6656/123456");
+  assert.equal(result.items[0]?.publicationDate, "2026-12-05");
+  assert.deepEqual(result.followUps, []);
+});
+
 test("uses a targeted site search only for one incomplete keyword and confirms the article date", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-udn-fallback-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

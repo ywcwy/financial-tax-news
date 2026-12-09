@@ -83,7 +83,7 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
   const seen = new Set<string>();
   const visibleArticleUrls = new Set<string>();
   const articles: ParsedArticle[] = [];
-  $("a[href]").each((_, element) => {
+  $(".story-list__text a[href]").each((_, element) => {
     const anchor = $(element);
     let candidate: URL;
     try {
@@ -98,9 +98,16 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
       return;
     }
     candidate.hash = "";
+    const title = (anchor.attr("title") ?? anchor.text())
+      .replace(/\s+/g, " ")
+      .trim();
+    // UDN renders a thumbnail link before the headline link for the same story.
+    // Keep the headline link so the thumbnail cannot consume URL deduplication.
+    if (!title) return;
     visibleArticleUrls.add(candidate.href);
     const url = canonicalArticleUrl(anchor.attr("href"), pageUrl);
-    if (!url || seen.has(url)) return;
+    if (!url) return;
+    if (seen.has(url)) return;
     seen.add(url);
     let container = anchor.closest(
       "article, li, .story-list__text, .story-list",
@@ -114,9 +121,6 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
     const rawDate =
       time.text().trim() || time.attr("datetime") || container.text();
     const parsedDate = publicationDate(rawDate);
-    const title = (anchor.attr("title") ?? anchor.text())
-      .replace(/\s+/g, " ")
-      .trim();
     articles.push({
       title,
       url,
