@@ -39,6 +39,13 @@ export function buildResults(
       })),
     ),
   );
+  const keywordSearches = completed.flatMap(({ source, outcome }) =>
+    outcome.evidence.flatMap((record) =>
+      "requested" in record || !record.search
+        ? []
+        : [{ sourceId: source.id, ...record.search }],
+    ),
+  );
   return {
     runId,
     ...(single && {
@@ -53,6 +60,7 @@ export function buildResults(
     stopReason,
     sources,
     items,
+    ...(keywordSearches.length && { keywordSearches }),
     // Retain the old export field for existing readers of government results.
     ...(sources.some(({ publisher }) => publisher?.kind !== "media") && {
       announcements: items
@@ -79,7 +87,7 @@ export function buildResults(
 
 const stopDescriptions: Record<ToolOutcome["stopReason"], string> = {
   before_window: "已讀到嚴格早於起日的內容",
-  end_of_listing: "已讀到來源列表末頁",
+  end_of_listing: "已確認來源可見結果範圍結束",
   read_failed: "頁面讀取或驗證失敗",
   repeated_page: "下一頁回傳相同內容網址",
   wrong_page: "回傳頁碼與要求不符",
@@ -118,6 +126,10 @@ function statusLabel(status: ToolOutcome["status"]) {
 function sourceReport({ source, outcome }: CompletedSource): string[] {
   const pages = outcome.evidence.filter((record) => "requested" in record);
   const followUps = outcome.evidence.flatMap((record) => record.followUps);
+  const items = outcome.evidence.flatMap((record) => record.items);
+  const keywordSearches = outcome.evidence.flatMap((record) =>
+    "requested" in record || !record.search ? [] : [record.search],
+  );
   const lastPage = pages.at(-1)?.requested;
   const stopPage =
     followUps.find((item) => item.reason === "interrupted")?.page ?? lastPage;
@@ -167,6 +179,39 @@ function sourceReport({ source, outcome }: CompletedSource): string[] {
       "",
       "完成判準：分頁與日期順序通過檢查、沒有待補查項目，且已讀到嚴格早於起日的內容或確認列表末頁已涵蓋時間窗。",
     );
+  }
+  if (keywordSearches.length) {
+    lines.push(
+      "",
+      "### 關鍵字搜尋紀錄",
+      "",
+      "| 關鍵字 | 主題 ID | 採集方式 | 實際查詢 | 原因 |",
+      "| :--- | :--- | :--- | :--- | :--- |",
+    );
+    for (const search of keywordSearches) {
+      lines.push(
+        `| ${markdown(search.keyword)} | ${search.topicIds.map(markdown).join("、")} | ${search.collectionMethod} | ${markdown(search.query)} | ${markdown(search.reason ?? "—")} |`,
+      );
+    }
+  }
+  const matchedItems = items.filter(
+    ({ keywordMatches }) => keywordMatches?.length,
+  );
+  if (matchedItems.length) {
+    lines.push(
+      "",
+      "### 媒體搜尋結果與查詢方式",
+      "",
+      "| 標題 | 刊登日期 | 搜尋關鍵字 | 採集方式 | 實際查詢 | 補查原因 |",
+      "| :--- | :--- | :--- | :--- | :--- | :--- |",
+    );
+    for (const item of matchedItems) {
+      for (const match of item.keywordMatches ?? []) {
+        lines.push(
+          `| ${markdown(item.title)} | ${item.publicationDate} | ${markdown(match.keyword)} | ${match.collectionMethod === "site_search" ? "site 搜尋" : "站內搜尋"} | ${markdown(match.query ?? match.keyword)} | ${markdown(match.reason ?? "—")} |`,
+        );
+      }
+    }
   }
   lines.push("", "### 待補查", "");
   if (!followUps.length) lines.push("無。");

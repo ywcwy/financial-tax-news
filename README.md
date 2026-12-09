@@ -21,6 +21,14 @@ CLI 預設搜尋目前設定中的所有來源。時間窗包含起訖兩日，�
 npm run search -- --start 2026-12-02 --end 2026-12-08 --output output
 ```
 
+媒體搜尋使用獨立設定與輸出目錄，目前支援聯合新聞網。每次搜尋會查全部主題的唯一關鍵字；預設輸出到 `output/media`。
+
+```sh
+npm run search:media -- --start 2026-12-02 --end 2026-12-08
+```
+
+媒體站內搜尋無法確認結果清單或刊登日期時，程式會記錄部分完成原因。`site:` 補查需由可替換的網路搜尋工具提供；目前尚未設定供應者，因此需要補查時會回報限制，不會假稱已完成。大量補查前會停止並等待使用者決定。
+
 輸出目錄包含 `search-report.md`、`search-results.json` 和保存搜尋紀錄的 `search.sqlite`。結束碼 `0` 表示所有選定來源都完成，`2` 表示部分完成，`1` 表示指令或輸出錯誤。
 
 用 `--source mof-news` 只查財政部本部新聞，或用 `--source mof-law` 只查財政部法規最新訊息。用 `npm run search -- --help` 查看所有來源 ID。可重複傳入 `--source` 選取多個來源，例如 `--source mof-news --source mof-law`。來源依搜尋目錄的順序執行。

@@ -28,7 +28,18 @@ export interface SourceDefinition {
 }
 
 export type SearchEvidence =
-  PageRecord | { items: SearchItem[]; followUps: FollowUp[] };
+  | PageRecord
+  | {
+      items: SearchItem[];
+      followUps: FollowUp[];
+      search?: {
+        keyword: string;
+        topicIds: string[];
+        collectionMethod: "station_search" | "site_search" | "not_run";
+        query: string;
+        reason?: string;
+      };
+    };
 
 export interface ToolOutcome {
   status: SearchOutcome["status"];

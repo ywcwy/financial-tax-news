@@ -2,11 +2,12 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { defaultSearchProfile } from "./search-catalog.ts";
+import { defaultMediaSearchProfile } from "./media-search-catalog.ts";
 import { openSearchRuns } from "./search-runs.ts";
 import { searchWindow } from "./search.ts";
 
 const usage =
-  "npm run search -- --start YYYY-MM-DD --end YYYY-MM-DD [--source ID ...] [--output output]";
+  "npm run search -- --start YYYY-MM-DD --end YYYY-MM-DD [--profile official|media] [--source ID ...] [--output directory]";
 
 async function main(argv: string[]) {
   const { values } = parseArgs({
@@ -14,25 +15,36 @@ async function main(argv: string[]) {
     options: {
       start: { type: "string" },
       end: { type: "string" },
+      profile: { type: "string" },
       source: { type: "string", multiple: true },
-      output: { type: "string", default: "output" },
+      output: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
+  const profileName = values.profile ?? "official";
+  const profile =
+    profileName === "official"
+      ? defaultSearchProfile
+      : profileName === "media"
+        ? defaultMediaSearchProfile
+        : null;
+  if (!profile) throw new Error("搜尋設定須為 official 或 media。");
   if (values.help) {
     console.log(
-      `${usage}\n未指定來源時搜尋全部來源。可重複使用 --source。\n可用來源：${defaultSearchProfile.sources.map(({ id }) => id).join("、")}。\n時區為 ${defaultSearchProfile.timeZone}，含起訖日。結束碼：0 完成、2 部分完成、1 指令或輸出錯誤。`,
+      `${usage}\n未指定來源時搜尋所選設定的全部來源。媒體與官方來源分開執行及輸出。可重複使用 --source。\n可用來源：${profile.sources.map(({ id }) => id).join("、")}。\n時區為 ${profile.timeZone}，含起訖日。結束碼：0 完成、2 部分完成、1 指令或輸出錯誤。`,
     );
     return;
   }
   const window = searchWindow(
     values.start ?? "",
     values.end ?? "",
-    defaultSearchProfile.timeZone,
+    profile.timeZone,
   );
-  const directory = resolve(values.output);
+  const directory = resolve(
+    values.output ?? (profileName === "media" ? "output/media" : "output"),
+  );
   mkdirSync(directory, { recursive: true });
-  const runs = openSearchRuns(directory);
+  const runs = openSearchRuns(directory, { sources: profile.sources });
   try {
     const { completion } = runs.submit(window, {
       sourceIds: values.source,

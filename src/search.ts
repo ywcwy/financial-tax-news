@@ -49,9 +49,18 @@ export interface SearchItem {
   url: string;
   publicationDate: string;
   publisher?: Publisher;
+  keywordMatches?: KeywordMatch[];
   dateBasis: { field: string; raw: string } & (
     { listingUrl: string; page: number } | { sourceUrl: string }
   );
+}
+
+export interface KeywordMatch {
+  keyword: string;
+  topicIds: string[];
+  collectionMethod: "station_search" | "site_search";
+  query?: string;
+  reason?: string;
 }
 
 export type PageIssue =
