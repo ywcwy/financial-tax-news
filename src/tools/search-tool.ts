@@ -17,11 +17,13 @@ export type { Publisher } from "../search.ts";
 export interface RunSource extends SearchTarget {
   id: string;
   publisher: Publisher | null;
+  section?: string;
 }
 
 export interface SourceDefinition {
   id: string;
   publisher: Publisher;
+  section: string;
   createTool(): SearchTool;
 }
 

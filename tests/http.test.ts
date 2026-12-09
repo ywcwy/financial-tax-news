@@ -87,8 +87,8 @@ test("runs all nine default sources when an HTTP request only supplies dates", a
         ],
       ),
       [
-        ["news", "read_failed"],
-        ["law", "read_failed"],
+        ["mof-news", "read_failed"],
+        ["mof-law", "read_failed"],
         ["fsc-law", "read_failed"],
         ["banking-law", "read_failed"],
         ["fsc-news", "read_failed"],
@@ -124,6 +124,7 @@ test("starts a search via HTTP, serves partial outputs and keeps them after rest
     {
       id: "news",
       publisher: { kind: "government", name: "財政部" },
+      section: "本部新聞",
       createTool,
     },
   ];
@@ -214,16 +215,19 @@ test("recovers an interrupted multi-source run with the original sources after t
       {
         id: "first",
         publisher: { kind: "government", name: "財政部" },
+        section: "第一來源",
         createTool: () => paginatedListingTool(firstSource),
       },
       {
         id: "second",
         publisher: { kind: "government", name: "財政部" },
+        section: "中斷來源",
         createTool: () => paginatedListingTool(interruptedSource),
       },
       {
         id: "third",
         publisher: { kind: "government", name: "財政部" },
+        section: "第三來源",
         createTool: () => paginatedListingTool(firstSource),
       },
     ],
@@ -236,6 +240,7 @@ test("recovers an interrupted multi-source run with the original sources after t
     {
       id: "new-default",
       publisher: { kind: "government", name: "財政部" },
+      section: "新來源",
       createTool: () => {
         throw new Error("Recovery must use saved source details");
       },
@@ -334,6 +339,7 @@ test("exports and recovers media results in the selected time zone", async () =>
     {
       id: "test",
       publisher: { kind: "media", name: "Example News" },
+      section: "媒體搜尋",
       createTool: () => tool,
     },
   ];
@@ -373,7 +379,12 @@ test("exports and recovers media results in the selected time zone", async () =>
         results.items,
         evidence.items.map((announcement) => ({
           ...announcement,
-          source: { id: "test", name: source.name, url: source.url },
+          source: {
+            id: "test",
+            name: source.name,
+            url: source.url,
+            section: "媒體搜尋",
+          },
           publisher: { kind: "media", name: "Example News" },
         })),
       );
@@ -394,6 +405,7 @@ test("searches sources in order and downloads one report even when a source fail
   const requests: string[] = [];
   const sources = ["news", "media"].map((id): SourceDefinition => ({
     id,
+    section: id === "news" ? "本部新聞" : "媒體搜尋",
     publisher:
       id === "news"
         ? { kind: "government", name: "財政部" }

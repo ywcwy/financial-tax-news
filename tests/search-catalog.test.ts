@@ -12,8 +12,8 @@ test("resolves Taiwan tax sources and rejects unsupported selections", () => {
       source.createTool().target.url,
     ]),
     [
-      ["news", MOF_URL],
-      ["law", LAW_URL],
+      ["mof-news", MOF_URL],
+      ["mof-law", LAW_URL],
       ["fsc-law", FSC_LAW_URL],
       ["banking-law", "https://law.banking.gov.tw/Chi/default.aspx"],
       ["fsc-news", FSC_NEWS_URL],

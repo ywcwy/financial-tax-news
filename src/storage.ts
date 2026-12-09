@@ -54,6 +54,7 @@ export function openSearchStore(path: string) {
         source_id TEXT NOT NULL,
         position INTEGER NOT NULL,
         name TEXT NOT NULL,
+        section TEXT,
         url TEXT NOT NULL,
         government_department TEXT,
         publisher TEXT CHECK (publisher IS NULL OR json_valid(publisher)),
@@ -80,6 +81,14 @@ export function openSearchStore(path: string) {
       db.exec(
         "ALTER TABLE search_run_sources ADD COLUMN publisher TEXT CHECK (publisher IS NULL OR json_valid(publisher))",
       );
+    }
+    if (
+      !db
+        .prepare("PRAGMA table_info(search_run_sources)")
+        .all()
+        .some(({ name }) => name === "section")
+    ) {
+      db.exec("ALTER TABLE search_run_sources ADD COLUMN section TEXT");
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -114,7 +123,7 @@ export function openSearchStore(path: string) {
     const sources = db
       .prepare(
         `
-      SELECT source_id, name, url, publisher, government_department, status, stop_reason,
+      SELECT source_id, name, section, url, publisher, government_department, status, stop_reason,
         (SELECT MAX(json_extract(evidence, '$.requested'))
          FROM search_source_evidence AS evidence
          WHERE evidence.run_id = source.run_id AND evidence.source_id = source.source_id) AS last_page
@@ -126,6 +135,9 @@ export function openSearchStore(path: string) {
         id: String(source.source_id),
         name: String(source.name),
         url: String(source.url),
+        ...(typeof source.section === "string" && {
+          section: source.section,
+        }),
         publisher:
           typeof source.publisher === "string"
             ? (JSON.parse(source.publisher) as Publisher)
@@ -159,8 +171,8 @@ export function openSearchStore(path: string) {
           "INSERT INTO search_runs (id, source_url, start_date, end_date, time_zone) VALUES (?, ?, ?, ?, ?)",
         ).run(id, sources[0].url, window.start, window.end, window.timeZone);
         const addSource = db.prepare(`
-          INSERT INTO search_run_sources (run_id, source_id, position, name, url, publisher)
-          VALUES (?, ?, ?, ?, ?, ?)
+          INSERT INTO search_run_sources (run_id, source_id, position, name, section, url, publisher)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
         `);
         sources.forEach((source, position) =>
           addSource.run(
@@ -168,6 +180,7 @@ export function openSearchStore(path: string) {
             source.id,
             position,
             source.name,
+            source.section ?? null,
             source.url,
             source.publisher && JSON.stringify(source.publisher),
           ),

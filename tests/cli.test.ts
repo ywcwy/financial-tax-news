@@ -41,8 +41,8 @@ test("searches all nine sources by default and accepts one or more explicit sour
   }
 
   assert.deepEqual(search("default", []), [
-    "news",
-    "law",
+    "mof-news",
+    "mof-law",
     "fsc-law",
     "banking-law",
     "fsc-news",

@@ -23,10 +23,10 @@ npm run search -- --start 2026-12-02 --end 2026-12-08 --output output
 
 輸出目錄包含 `search-report.md`、`search-results.json` 和保存搜尋紀錄的 `search.sqlite`。結束碼 `0` 表示所有選定來源都完成，`2` 表示部分完成，`1` 表示指令或輸出錯誤。
 
-用 `--source news` 只查財政部本部新聞，或用 `--source law` 只查財政部法規最新訊息。用 `npm run search -- --help` 查看所有來源 ID。可重複傳入 `--source` 選取多個來源，例如 `--source news --source law`。來源依搜尋目錄的順序執行。
+用 `--source mof-news` 只查財政部本部新聞，或用 `--source mof-law` 只查財政部法規最新訊息。用 `npm run search -- --help` 查看所有來源 ID。可重複傳入 `--source` 選取多個來源，例如 `--source mof-news --source mof-law`。來源依搜尋目錄的順序執行。
 
 ```sh
-npm run search -- --source law --start 2026-11-21 --end 2026-11-27 --output output/law
+npm run search -- --source mof-law --start 2026-11-21 --end 2026-11-27 --output output/mof-law
 ```
 
 法規共用系統以列表「資料日期」篩選，銀行局金融法規使用列表「發文日期」。搜尋結果保留民國日期原文。財政部與金管會法規共用系統的「最新訊息」只提供近三個月資料。若讀到末頁卻未跨過起日，報告標示部分完成，提醒另行補查。
@@ -41,12 +41,12 @@ curl -i http://127.0.0.1:3000/search-runs \
 
 回傳 `202 Accepted`，`Location` 指向 `/search-runs/<runId>`。
 
-| 方法與路徑 | 用途 |
-| --- | --- |
-| `GET /healthz` | 服務健康檢查 |
-| `GET /search-runs/<runId>` | 整體狀態，以及 `sources` 內各來源的狀態、停止原因和最後頁次 |
-| `GET /search-runs/<runId>/search-report.md` | 下載搜尋報告 |
-| `GET /search-runs/<runId>/search-results.json` | 下載可交給 dot 的搜尋結果 |
+| 方法與路徑                                     | 用途                                                        |
+| ---------------------------------------------- | ----------------------------------------------------------- |
+| `GET /healthz`                                 | 服務健康檢查                                                |
+| `GET /search-runs/<runId>`                     | 整體狀態，以及 `sources` 內各來源的狀態、停止原因和最後頁次 |
+| `GET /search-runs/<runId>/search-report.md`    | 下載搜尋報告                                                |
+| `GET /search-runs/<runId>/search-results.json` | 下載可交給 dot 的搜尋結果                                   |
 
 搜尋完成（`complete`）或部分完成（`partial`）時，可下載兩份輸出。等待輸出期間，下載回傳 `409`。服務目前同時執行一筆搜尋，忙碌時的新建請求也會回傳 `409`。服務重啟時，會依當次選定來源和已儲存的結果重建輸出。中斷或尚未開始的來源會列入待補查。
 

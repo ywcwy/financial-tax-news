@@ -29,14 +29,25 @@ export function buildResults(
     outcome.evidence.flatMap((record) =>
       record.items.map((item) => ({
         ...item,
-        source: { id: source.id, name: source.name, url: source.url },
+        source: {
+          id: source.id,
+          name: source.name,
+          url: source.url,
+          ...(source.section && { section: source.section }),
+        },
         publisher: item.publisher ?? source.publisher,
       })),
     ),
   );
   return {
     runId,
-    ...(single && { source: { name: single.name, url: single.url } }),
+    ...(single && {
+      source: {
+        name: single.name,
+        url: single.url,
+        ...(single.section && { section: single.section }),
+      },
+    }),
     window,
     status,
     stopReason,
@@ -128,6 +139,7 @@ function sourceReport({ source, outcome }: CompletedSource): string[] {
     ...(source.publisher
       ? [`- 發布者：${markdown(source.publisher.name)}`]
       : []),
+    ...(source.section ? [`- 欄目：${markdown(source.section)}`] : []),
     `- 狀態：**${statusLabel(outcome.status)}**`,
     `- 停止原因：${stopPage === undefined ? "" : `第 ${stopPage} 頁，`}${stopDescriptions[outcome.stopReason]}。`,
     `- 找到結果：${outcome.evidence.reduce((total, record) => total + record.items.length, 0)} 筆`,

@@ -129,6 +129,7 @@ export function openSearchRuns(
         ...tool.target,
         id: definition.id,
         publisher: definition.publisher,
+        section: definition.section,
       },
       tool,
     };

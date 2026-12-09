@@ -113,6 +113,7 @@ for (const scenario of ["repeated_page", "read_failed"] as const) {
         {
           id: "news",
           publisher: { kind: "government", name: "財政部" },
+          section: "本部新聞",
           createTool: () => paginatedListingTool(source),
         },
       ],

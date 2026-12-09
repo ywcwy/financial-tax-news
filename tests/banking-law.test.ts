@@ -67,6 +67,7 @@ test("searches the registered banking law source across both pages and exports d
       id: "banking-law",
       name: "銀行局金融法規「最新訊息」",
       url: firstPageUrl,
+      section: "最新訊息",
     },
     publisher: { kind: "government", name: "銀行局" },
   });
