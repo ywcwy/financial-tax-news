@@ -25,6 +25,8 @@ export const UDN_USER_AGENT = "financial-tax-news/1.0";
 
 interface UdnOptions {
   request?: typeof fetch;
+  requestIntervalMs?: number;
+  wait?: (milliseconds: number) => Promise<void>;
   siteSearch?: SiteSearchTool;
   topics?: readonly MediaSearchTopic[];
   userAgent?: string;
@@ -369,10 +371,26 @@ async function articleFromSiteSearch(
 
 export function createUdnSearchTool({
   request = fetch,
+  requestIntervalMs = 1_000,
+  wait = (milliseconds) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds)),
   siteSearch,
   topics = mediaSearchTopics,
   userAgent = UDN_USER_AGENT,
 }: UdnOptions = {}): SearchTool {
+  let lastRequestCompletedAt: number | null = null;
+  const sendRequest: typeof fetch = async (input, init) => {
+    if (lastRequestCompletedAt !== null) {
+      const remaining =
+        Math.max(0, requestIntervalMs) - (Date.now() - lastRequestCompletedAt);
+      if (remaining > 0) await wait(remaining);
+    }
+    try {
+      return await request(input, init);
+    } finally {
+      lastRequestCompletedAt = Date.now();
+    }
+  };
   return {
     target: {
       name: "聯合新聞網「站內搜尋」",
@@ -387,7 +405,7 @@ export function createUdnSearchTool({
       };
       let robots: string;
       try {
-        robots = await readRobots("https://udn.com", request, userAgent);
+        robots = await readRobots("https://udn.com", sendRequest, userAgent);
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         save({
@@ -434,12 +452,12 @@ export function createUdnSearchTool({
         }
         try {
           const { response, text } = await responseText(
-            request,
+            sendRequest,
             url,
             userAgent,
           );
           if (!response.ok) {
-            const refreshed = await refreshRobots(request, userAgent);
+            const refreshed = await refreshRobots(sendRequest, userAgent);
             if (!refreshed.text) {
               save(
                 keywordEvidence(
@@ -585,7 +603,7 @@ export function createUdnSearchTool({
             ),
           );
         } catch (error) {
-          const refreshed = await refreshRobots(request, userAgent);
+          const refreshed = await refreshRobots(sendRequest, userAgent);
           if (!refreshed.text) {
             save(
               keywordEvidence(
@@ -699,7 +717,7 @@ export function createUdnSearchTool({
       for (const entry of pending) {
         const query = `site:${UDN_HOST} ${entry.keyword}`;
         try {
-          robots = await readRobots("https://udn.com", request, userAgent);
+          robots = await readRobots("https://udn.com", sendRequest, userAgent);
         } catch (error) {
           save({
             items: [],
@@ -741,7 +759,7 @@ export function createUdnSearchTool({
             seenCandidateUrls.add(candidate.url);
             const confirmed = await articleFromSiteSearch(
               candidate,
-              request,
+              sendRequest,
               userAgent,
               robots,
               window,
@@ -772,7 +790,11 @@ export function createUdnSearchTool({
         } catch (error) {
           let robotsDetail = "";
           try {
-            robots = await readRobots("https://udn.com", request, userAgent);
+            robots = await readRobots(
+              "https://udn.com",
+              sendRequest,
+              userAgent,
+            );
           } catch (robotsError) {
             robotsDetail = ` 重新讀取 robots.txt 失敗：${robotsError instanceof Error ? robotsError.message : String(robotsError)}`;
           }

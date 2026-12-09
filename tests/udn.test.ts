@@ -39,6 +39,7 @@ test("searches every unique keyword once and keeps topic matches in separate med
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const requests: URL[] = [];
   const source = createUdnSource({
+    requestIntervalMs: 0,
     request: async (input) => {
       const url = new URL(String(input));
       if (url.pathname === "/robots.txt") {
@@ -114,6 +115,7 @@ test("uses the headline link when a result also has an image link and ignores br
     { id: "income-tax", name: "所得稅", keywords: ["綜合所得稅"] },
   ];
   const source = createUdnSource({
+    requestIntervalMs: 0,
     topics,
     request: async (input) => {
       const url = new URL(String(input));
@@ -150,6 +152,37 @@ test("uses the headline link when a result also has an image link and ignores br
   assert.deepEqual(result.followUps, []);
 });
 
+test("waits between requests to UDN", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-udn-pacing-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const waits: number[] = [];
+  const requests: string[] = [];
+  const source = createUdnSource({
+    requestIntervalMs: 1_250,
+    wait: async (milliseconds) => {
+      waits.push(milliseconds);
+    },
+    topics: [{ id: "topic", name: "主題", keywords: ["甲", "乙"] }],
+    request: async (input) => {
+      const url = new URL(String(input));
+      requests.push(url.href);
+      return url.pathname === "/robots.txt"
+        ? new Response("User-agent: financial-tax-news\\nAllow: /\\n")
+        : new Response("<p>查無相關結果</p>");
+    },
+  });
+  const runs = openSearchRuns(directory, { sources: [source] });
+  t.after(runs.close);
+
+  const result = await runs.submit(window).completion;
+
+  assert.equal(result.status, "complete");
+  assert.equal(requests.length, 3);
+  assert.equal(waits.length, 2);
+  assert.ok(waits.every((milliseconds) => milliseconds > 0));
+  assert.ok(waits.every((milliseconds) => milliseconds <= 1_250));
+});
+
 test("uses a targeted site search only for one incomplete keyword and confirms the article date", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-udn-fallback-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -159,6 +192,7 @@ test("uses a targeted site search only for one incomplete keyword and confirms t
   const requested: string[] = [];
   const siteQueries: string[] = [];
   const source = createUdnSource({
+    requestIntervalMs: 0,
     topics,
     request: async (input) => {
       const url = new URL(String(input));
@@ -233,6 +267,7 @@ test("refreshes UDN robots rules when the site-search provider fails", async (t)
   ];
   let robotsReads = 0;
   const source = createUdnSource({
+    requestIntervalMs: 0,
     topics,
     request: async (input) => {
       const url = new URL(String(input));
@@ -265,6 +300,7 @@ test("uses a permitted site-search lead when robots blocks the station-search pa
   const requests: string[] = [];
   const siteQueries: string[] = [];
   const source = createUdnSource({
+    requestIntervalMs: 0,
     topics: [{ id: "one", name: "測試主題", keywords: ["遺產稅"] }],
     request: async (input) => {
       const url = new URL(String(input));
@@ -311,6 +347,7 @@ test("uses one targeted site search after a station-search 403 and refreshed rob
   const requests: string[] = [];
   const siteQueries: string[] = [];
   const source = createUdnSource({
+    requestIntervalMs: 0,
     topics: [{ id: "income-tax", name: "所得稅", keywords: ["綜合所得稅"] }],
     request: async (input) => {
       const url = new URL(String(input));
@@ -357,6 +394,7 @@ test("stops before bulk site searches when multiple station queries return 403",
   const stationRequests: string[] = [];
   const siteQueries: string[] = [];
   const source = createUdnSource({
+    requestIntervalMs: 0,
     request: async (input) => {
       const url = new URL(String(input));
       if (url.pathname === "/robots.txt") {
