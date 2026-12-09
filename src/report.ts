@@ -1,5 +1,5 @@
 import type { RunSource, ToolOutcome } from "./tools/search-tool.ts";
-import type { SearchWindow } from "./search.ts";
+import type { FollowUp, SearchDiagnostic, SearchWindow } from "./search.ts";
 
 export interface CompletedSource {
   source: RunSource;
@@ -102,6 +102,40 @@ function markdown(value: string): string {
   return value.replace(/\s+/g, " ").replace(/[\\`*_[\]<>|]/g, "\\$&");
 }
 
+function diagnosticSummary(diagnostic?: SearchDiagnostic): string {
+  if (!diagnostic) return "";
+  const details = [`階段 ${diagnostic.stage}`];
+  if (diagnostic.url) details.push(`URL ${diagnostic.url}`);
+  if (diagnostic.httpStatus !== undefined)
+    details.push(`HTTP ${diagnostic.httpStatus}`);
+  if (diagnostic.contentType)
+    details.push(`Content-Type ${diagnostic.contentType}`);
+  if (diagnostic.responseBytes !== undefined)
+    details.push(`回應 ${diagnostic.responseBytes} bytes`);
+  if (diagnostic.selector) {
+    details.push(
+      `selector ${diagnostic.selector} 命中 ${diagnostic.matchedElements ?? 0} 個元素`,
+    );
+  }
+  if (diagnostic.parsedTitle)
+    details.push(`解析標題「${diagnostic.parsedTitle}」`);
+  if (diagnostic.rawDateText)
+    details.push(`原始日期文字「${diagnostic.rawDateText}」`);
+  if (diagnostic.errorMessage)
+    details.push(`錯誤「${diagnostic.errorMessage}」`);
+  if (diagnostic.initialResponse) {
+    details.push(
+      `初始回應 HTTP ${diagnostic.initialResponse.httpStatus}、${diagnostic.initialResponse.responseBytes} bytes、${diagnostic.initialResponse.matchedElements} 個候選連結`,
+    );
+  }
+  if (diagnostic.browser) {
+    details.push(
+      `瀏覽器操作 ${diagnostic.browser.actions} 次、載入 ${diagnostic.browser.loadedCount} 筆、停止原因 ${diagnostic.browser.stopReason}`,
+    );
+  }
+  return details.join("；");
+}
+
 export function buildReport(
   results: ReturnType<typeof buildResults>,
   completed: CompletedSource[],
@@ -185,12 +219,12 @@ function sourceReport({ source, outcome }: CompletedSource): string[] {
       "",
       "### 關鍵字搜尋紀錄",
       "",
-      "| 關鍵字 | 主題 ID | 採集方式 | 實際查詢 | 原因 |",
-      "| :--- | :--- | :--- | :--- | :--- |",
+      "| 關鍵字 | 主題 ID | 採集方式 | 實際查詢 | 原因 | 診斷 |",
+      "| :--- | :--- | :--- | :--- | :--- | :--- |",
     );
     for (const search of keywordSearches) {
       lines.push(
-        `| ${markdown(search.keyword)} | ${search.topicIds.map(markdown).join("、")} | ${search.collectionMethod} | ${markdown(search.query)} | ${markdown(search.reason ?? "—")} |`,
+        `| ${markdown(search.keyword)} | ${search.topicIds.map(markdown).join("、")} | ${search.collectionMethod} | ${markdown(search.query)} | ${markdown(search.reason ?? "—")} | ${markdown(diagnosticSummary(search.diagnostic) || "—")} |`,
       );
     }
   }
@@ -222,6 +256,8 @@ function sourceReport({ source, outcome }: CompletedSource): string[] {
     lines.push(
       `- ${item.page === undefined ? "" : `第 ${item.page} 頁：`}${markdown(item.detail)}${reference ? `（${markdown(reference)}）` : ""}`,
     );
+    const diagnostic = diagnosticSummary(item.diagnostic);
+    if (diagnostic) lines.push(`  - 診斷：${markdown(diagnostic)}`);
   }
   return lines;
 }

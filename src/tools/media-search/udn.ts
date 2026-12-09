@@ -3,6 +3,7 @@ import {
   dateFromRoc,
   isDate,
   type FollowUp,
+  type SearchDiagnostic,
   type SearchItem,
   type SearchWindow,
 } from "../../search.ts";
@@ -15,6 +16,7 @@ import type { SiteSearchTool } from "../site-search.ts";
 import { readRobots, robotsAllows } from "../robots.ts";
 import {
   openUdnBrowserSession,
+  type BrowserLoadResult,
   type UdnBrowserFactory,
   type UdnBrowserSession,
 } from "./udn-browser.ts";
@@ -50,6 +52,7 @@ interface ParsedSearchPage {
   empty: boolean;
   needsContinuation: boolean;
   resultCount: number | null;
+  selectorMatchCount: number;
 }
 
 interface PendingKeyword {
@@ -91,7 +94,8 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
   const seen = new Set<string>();
   const visibleArticleUrls = new Set<string>();
   const articles: ParsedArticle[] = [];
-  $(".story-list__text a[href]").each((_, element) => {
+  const resultLinks = $(".story-list__text a[href]");
+  resultLinks.each((_, element) => {
     const anchor = $(element);
     let candidate: URL;
     try {
@@ -126,8 +130,10 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
       container = container.parent();
     }
     const time = container.find("time, [datetime]").first();
-    const rawDate =
-      time.text().trim() || time.attr("datetime") || container.text();
+    // Only preserve text from an explicit date element. Falling back to the
+    // surrounding container can capture unrelated cards, recommendations, or
+    // navigation text and mislabel it as the article's raw date.
+    const rawDate = time.text().trim() || time.attr("datetime") || "";
     const parsedDate = publicationDate(rawDate);
     articles.push({
       title,
@@ -160,6 +166,7 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
     empty: empty || resultCount === 0,
     needsContinuation,
     resultCount,
+    selectorMatchCount: resultLinks.length,
   };
 }
 
@@ -223,12 +230,12 @@ function evidenceItem(
 function followUp(
   detail: string,
   keyword: string,
-  item?: FollowUp["item"],
+  options: { item?: FollowUp["item"]; diagnostic?: SearchDiagnostic } = {},
 ): FollowUp {
   return {
     reason: "coverage_unverified",
     detail: `搜尋關鍵字「${keyword}」：${detail}`,
-    ...(item && { item }),
+    ...options,
   };
 }
 
@@ -241,6 +248,7 @@ function keywordEvidence(
   items: SearchItem[] = [],
   followUps: FollowUp[] = [],
   reason?: string,
+  diagnostic?: SearchDiagnostic,
 ): SearchEvidence {
   return {
     items,
@@ -251,6 +259,7 @@ function keywordEvidence(
       collectionMethod,
       query,
       ...(reason && { reason }),
+      ...(diagnostic && { diagnostic }),
     },
   };
 }
@@ -270,6 +279,20 @@ async function responseText(
     redirect: "manual",
   });
   return { response, text: await response.text() };
+}
+
+function responseDiagnostic(
+  url: URL,
+  response: Response,
+  text: string,
+): SearchDiagnostic {
+  return {
+    stage: "station_search",
+    url: url.href,
+    httpStatus: response.status,
+    contentType: response.headers.get("content-type"),
+    responseBytes: new TextEncoder().encode(text).byteLength,
+  };
 }
 
 async function refreshRobots(
@@ -429,7 +452,12 @@ export function createUdnSearchTool({
           save({
             items: [],
             followUps: [
-              followUp(`無法讀取 robots.txt：${detail}`, "全部關鍵字"),
+              followUp(`無法讀取 robots.txt：${detail}`, "全部關鍵字", {
+                diagnostic: {
+                  stage: "robots",
+                  url: "https://udn.com/robots.txt",
+                },
+              }),
             ],
           });
           return { status: "partial", stopReason: "coverage_unverified" };
@@ -477,6 +505,7 @@ export function createUdnSearchTool({
               userAgent,
             );
             if (!response.ok) {
+              const diagnostic = responseDiagnostic(url, response, text);
               const refreshed = await refreshRobots(sendRequest, userAgent);
               if (!refreshed.text) {
                 save(
@@ -490,9 +519,11 @@ export function createUdnSearchTool({
                       followUp(
                         `站內搜尋回傳 HTTP ${response.status}，重新讀取 robots.txt 失敗：${refreshed.error}`,
                         keyword,
+                        { diagnostic },
                       ),
                     ],
                     `HTTP ${response.status}；robots.txt 狀態無法重新確認。`,
+                    diagnostic,
                   ),
                 );
                 return { status: "partial", stopReason: "coverage_unverified" };
@@ -511,9 +542,11 @@ export function createUdnSearchTool({
                         followUp(
                           `站內搜尋回傳 HTTP ${response.status}，重新讀取的 robots.txt 禁止路徑；可能影響全部 ${allKeywords.length} 個關鍵字，已停止等待使用者決定。`,
                           keyword,
+                          { diagnostic },
                         ),
                       ],
                       `HTTP ${response.status}；robots.txt 禁止該路徑。`,
+                      diagnostic,
                     ),
                   );
                   return {
@@ -535,6 +568,7 @@ export function createUdnSearchTool({
                     [],
                     [],
                     `HTTP ${response.status}；robots.txt 禁止該路徑。`,
+                    diagnostic,
                   ),
                 );
                 continue;
@@ -554,6 +588,7 @@ export function createUdnSearchTool({
                   [],
                   [],
                   `HTTP ${response.status}。`,
+                  diagnostic,
                 ),
               );
               if (failures.length > 1) {
@@ -577,10 +612,12 @@ export function createUdnSearchTool({
               }
               continue;
             }
-            let parsed = parseSearchPage(text, url);
+            const initialParsed = parseSearchPage(text, url);
+            let parsed = initialParsed;
             let browserExhausted = false;
             const browserAttempted = parsed.needsContinuation;
             let browserFailure: string | undefined;
+            let browserResult: BrowserLoadResult | undefined;
             if (parsed.needsContinuation) {
               try {
                 browserSession ??= await browserFactory(
@@ -588,10 +625,7 @@ export function createUdnSearchTool({
                   waitBetweenRequests,
                 );
                 await waitBetweenRequests();
-                const browserResult = await browserSession.load(
-                  url,
-                  window.start,
-                );
+                browserResult = await browserSession.load(url, window.start);
                 parsed = parseSearchPage(browserResult.html, url);
                 browserExhausted = browserResult.exhausted;
                 browserFailure = browserResult.detail;
@@ -603,6 +637,36 @@ export function createUdnSearchTool({
                   ?.slice(0, 300);
               }
             }
+            const responseInfo = responseDiagnostic(url, response, text);
+            const searchDiagnostic: SearchDiagnostic = browserAttempted
+              ? {
+                  stage: "browser_search",
+                  url: url.href,
+                  selector: ".story-list__text a[href]",
+                  matchedElements: parsed.selectorMatchCount,
+                  initialResponse: {
+                    httpStatus: response.status,
+                    contentType: response.headers.get("content-type"),
+                    responseBytes: responseInfo.responseBytes ?? 0,
+                    matchedElements: initialParsed.selectorMatchCount,
+                  },
+                  browser: {
+                    actions: browserResult?.actions ?? 0,
+                    loadedCount:
+                      browserResult?.loadedCount ??
+                      initialParsed.selectorMatchCount,
+                    expectedCount:
+                      browserResult?.expectedCount ?? initialParsed.resultCount,
+                    stopReason:
+                      browserResult?.stopReason ?? "browser_load_failed",
+                  },
+                  ...(browserFailure && { errorMessage: browserFailure }),
+                }
+              : {
+                  ...responseInfo,
+                  selector: ".story-list__text a[href]",
+                  matchedElements: parsed.selectorMatchCount,
+                };
             const windowItems: SearchItem[] = [];
             const followUps: FollowUp[] = [];
             for (const article of parsed.articles) {
@@ -616,10 +680,22 @@ export function createUdnSearchTool({
                     `站內搜尋結果缺少${missingFields.join("與")}。`,
                     keyword,
                     {
-                      title: article.title || null,
-                      url: article.url,
-                      publicationDateText: article.rawDate,
-                      rawDateText: article.rawDate,
+                      item: {
+                        title: article.title || null,
+                        url: article.url,
+                        publicationDateText: article.rawDate.slice(0, 300),
+                        rawDateText: article.rawDate.slice(0, 300),
+                      },
+                      diagnostic: {
+                        stage: browserAttempted
+                          ? "browser_search"
+                          : "station_search",
+                        url: article.url,
+                        selector: ".story-list__text a[href]",
+                        matchedElements: parsed.selectorMatchCount,
+                        parsedTitle: article.title || undefined,
+                        rawDateText: article.rawDate.slice(0, 300),
+                      },
                     },
                   ),
                 );
@@ -640,7 +716,7 @@ export function createUdnSearchTool({
             }
             const reason =
               parsed.needsContinuation && !browserExhausted
-                ? `瀏覽器載入後仍無法確認完整結果。${browserFailure ? ` ${browserFailure}` : ""}`
+                ? `瀏覽器載入後仍無法確認完整結果。${browserFailure ? ` ${browserFailure}` : " 搜尋清單仍有續載結果。"}`
                 : !parsed.articles.length && !parsed.empty
                   ? "站內搜尋回應沒有可辨識的結果清單。"
                   : followUps.length
@@ -662,9 +738,15 @@ export function createUdnSearchTool({
                 windowItems,
                 followUps,
                 reason,
+                searchDiagnostic,
               ),
             );
           } catch (error) {
+            const errorMessage = (
+              error instanceof Error ? error.message : String(error)
+            )
+              .split("\n", 1)[0]
+              ?.slice(0, 300);
             const refreshed = await refreshRobots(sendRequest, userAgent);
             if (!refreshed.text) {
               save(
@@ -678,9 +760,17 @@ export function createUdnSearchTool({
                     followUp(
                       `站內搜尋失敗，重新讀取 robots.txt 失敗：${refreshed.error}`,
                       keyword,
+                      {
+                        diagnostic: {
+                          stage: "station_search",
+                          url: url.href,
+                          errorMessage,
+                        },
+                      },
                     ),
                   ],
                   "robots.txt 狀態無法重新確認。",
+                  { stage: "station_search", url: url.href, errorMessage },
                 ),
               );
               return { status: "partial", stopReason: "coverage_unverified" };
@@ -694,6 +784,13 @@ export function createUdnSearchTool({
                     followUp(
                       `站內搜尋失敗且重新讀取的 robots.txt 禁止路徑；可能影響全部 ${allKeywords.length} 個關鍵字，已停止等待使用者決定。`,
                       keyword,
+                      {
+                        diagnostic: {
+                          stage: "station_search",
+                          url: url.href,
+                          errorMessage,
+                        },
+                      },
                     ),
                   ],
                 });
@@ -732,6 +829,7 @@ export function createUdnSearchTool({
                 [],
                 [],
                 `站內搜尋失敗：${error instanceof Error ? error.message : String(error)}`,
+                { stage: "station_search", url: url.href, errorMessage },
               ),
             );
             if (failures.length > 1) {

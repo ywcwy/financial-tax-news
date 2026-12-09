@@ -187,6 +187,20 @@ test("identifies each article separately when its listing date cannot be confirm
       ["第二篇無日期文章", "https://udn.com/news/story/1/222"],
     ],
   );
+  assert.deepEqual(
+    result.followUps
+      .filter(({ item }) => item)
+      .map(({ diagnostic }) => [
+        diagnostic?.stage,
+        diagnostic?.selector,
+        diagnostic?.parsedTitle,
+        diagnostic?.rawDateText,
+      ]),
+    [
+      ["station_search", ".story-list__text a[href]", "第一篇無日期文章", ""],
+      ["station_search", ".story-list__text a[href]", "第二篇無日期文章", ""],
+    ],
+  );
   const report = readFileSync(join(directory, "search-report.md"), "utf8");
   assert.match(
     report,
@@ -196,6 +210,15 @@ test("identifies each article separately when its listing date cannot be confirm
     report,
     /第二篇無日期文章／https:\/\/udn\.com\/news\/story\/1\/222/,
   );
+  assert.match(report, /命中 2 個元素/);
+  const json = JSON.parse(
+    readFileSync(join(directory, "search-results.json"), "utf8"),
+  );
+  assert.equal(
+    json.followUps[0].diagnostic.url,
+    "https://udn.com/news/story/1/111",
+  );
+  assert.equal(json.followUps[0].item.rawDateText, "");
 });
 
 test("waits between requests to UDN", async (t) => {
@@ -243,7 +266,14 @@ test("opens the same keyword URL in a browser and uses its fully loaded results"
         async load(url, startDate) {
           loadedUrl = url;
           loadedStartDate = startDate;
-          return { html: searchPage(), exhausted: true };
+          return {
+            html: searchPage(),
+            exhausted: true,
+            actions: 3,
+            loadedCount: 4,
+            expectedCount: 4,
+            stopReason: "expected_count_reached",
+          };
         },
         async close() {
           closed = true;

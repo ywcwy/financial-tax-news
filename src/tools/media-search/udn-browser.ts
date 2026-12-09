@@ -4,6 +4,10 @@ export interface BrowserLoadResult {
   html: string;
   exhausted: boolean;
   detail?: string;
+  actions: number;
+  loadedCount: number;
+  expectedCount: number | null;
+  stopReason: string;
 }
 
 export interface UdnBrowserSession {
@@ -93,14 +97,30 @@ export async function openUdnBrowserSession(
         const expected = await expectedCount(page);
         let count = await resultCount(page);
         let stagnantActions = 0;
+        let actions = 0;
         for (let action = 0; action < MAX_LOAD_ACTIONS; action++) {
           if (await passedStartDate(page, startDate)) {
-            return { html: await page.content(), exhausted: true };
+            return {
+              html: await page.content(),
+              exhausted: true,
+              actions,
+              loadedCount: count,
+              expectedCount: expected,
+              stopReason: "start_date_boundary",
+            };
           }
           if (expected !== null && count >= expected) {
-            return { html: await page.content(), exhausted: true };
+            return {
+              html: await page.content(),
+              exhausted: true,
+              actions,
+              loadedCount: count,
+              expectedCount: expected,
+              stopReason: "expected_count_reached",
+            };
           }
 
+          actions++;
           await wait();
           const more = page
             .locator("button, a, [role=button]")
@@ -149,6 +169,10 @@ export async function openUdnBrowserSession(
                 (expected !== null && count >= expected) ||
                 (!hasMore && expected === null),
               detail: "連續操作續載仍沒有取得新文章。",
+              actions,
+              loadedCount: count,
+              expectedCount: expected,
+              stopReason: hasMore ? "no_new_results" : "no_more_control",
             };
           }
         }
@@ -157,6 +181,10 @@ export async function openUdnBrowserSession(
           html: await page.content(),
           exhausted: false,
           detail: `達到 ${MAX_LOAD_ACTIONS} 次載入上限。`,
+          actions,
+          loadedCount: count,
+          expectedCount: expected,
+          stopReason: "maximum_actions_reached",
         };
       } finally {
         await page.close();

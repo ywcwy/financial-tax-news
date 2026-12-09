@@ -78,6 +78,37 @@ export interface FollowUp {
   reason: PageIssue | RowIssue | "coverage_unverified";
   detail: string;
   item?: ListedItem;
+  diagnostic?: SearchDiagnostic;
+}
+
+export interface SearchDiagnostic {
+  stage:
+    | "robots"
+    | "station_search"
+    | "browser_search"
+    | "site_search"
+    | "article_fetch";
+  url?: string;
+  httpStatus?: number;
+  contentType?: string | null;
+  responseBytes?: number;
+  selector?: string;
+  matchedElements?: number;
+  parsedTitle?: string;
+  rawDateText?: string;
+  errorMessage?: string;
+  initialResponse?: {
+    httpStatus: number;
+    contentType: string | null;
+    responseBytes: number;
+    matchedElements: number;
+  };
+  browser?: {
+    actions: number;
+    loadedCount: number;
+    expectedCount: number | null;
+    stopReason: string;
+  };
 }
 
 export interface PageRecord {

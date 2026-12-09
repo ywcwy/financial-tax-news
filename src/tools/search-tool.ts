@@ -4,6 +4,7 @@ import type {
   PageRecord,
   Publisher,
   SearchOutcome,
+  SearchDiagnostic,
   SearchWindow,
 } from "../search.ts";
 
@@ -39,6 +40,7 @@ export type SearchEvidence =
           "station_search" | "browser_search" | "site_search" | "not_run";
         query: string;
         reason?: string;
+        diagnostic?: SearchDiagnostic;
       };
     };
 
