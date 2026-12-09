@@ -25,7 +25,7 @@ export const UDN_USER_AGENT = "financial-tax-news/1.0";
 
 interface UdnOptions {
   request?: typeof fetch;
-  requestIntervalMs?: number;
+  random?: () => number;
   wait?: (milliseconds: number) => Promise<void>;
   siteSearch?: SiteSearchTool;
   topics?: readonly MediaSearchTopic[];
@@ -371,24 +371,25 @@ async function articleFromSiteSearch(
 
 export function createUdnSearchTool({
   request = fetch,
-  requestIntervalMs = 1_000,
+  random = Math.random,
   wait = (milliseconds) =>
     new Promise((resolve) => setTimeout(resolve, milliseconds)),
   siteSearch,
   topics = mediaSearchTopics,
   userAgent = UDN_USER_AGENT,
 }: UdnOptions = {}): SearchTool {
-  let lastRequestCompletedAt: number | null = null;
+  let hasSentRequest = false;
   const sendRequest: typeof fetch = async (input, init) => {
-    if (lastRequestCompletedAt !== null) {
-      const remaining =
-        Math.max(0, requestIntervalMs) - (Date.now() - lastRequestCompletedAt);
-      if (remaining > 0) await wait(remaining);
+    if (hasSentRequest) {
+      const delay =
+        1_000 +
+        Math.floor(Math.max(0, Math.min(1 - Number.EPSILON, random())) * 2_001);
+      await wait(delay);
     }
     try {
       return await request(input, init);
     } finally {
-      lastRequestCompletedAt = Date.now();
+      hasSentRequest = true;
     }
   };
   return {

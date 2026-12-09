@@ -39,7 +39,7 @@ test("searches every unique keyword once and keeps topic matches in separate med
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const requests: URL[] = [];
   const source = createUdnSource({
-    requestIntervalMs: 0,
+    wait: async () => {},
     request: async (input) => {
       const url = new URL(String(input));
       if (url.pathname === "/robots.txt") {
@@ -115,7 +115,7 @@ test("uses the headline link when a result also has an image link and ignores br
     { id: "income-tax", name: "所得稅", keywords: ["綜合所得稅"] },
   ];
   const source = createUdnSource({
-    requestIntervalMs: 0,
+    wait: async () => {},
     topics,
     request: async (input) => {
       const url = new URL(String(input));
@@ -158,7 +158,7 @@ test("waits between requests to UDN", async (t) => {
   const waits: number[] = [];
   const requests: string[] = [];
   const source = createUdnSource({
-    requestIntervalMs: 1_250,
+    random: () => 0.5,
     wait: async (milliseconds) => {
       waits.push(milliseconds);
     },
@@ -178,9 +178,7 @@ test("waits between requests to UDN", async (t) => {
 
   assert.equal(result.status, "complete");
   assert.equal(requests.length, 3);
-  assert.equal(waits.length, 2);
-  assert.ok(waits.every((milliseconds) => milliseconds > 0));
-  assert.ok(waits.every((milliseconds) => milliseconds <= 1_250));
+  assert.deepEqual(waits, [2_000, 2_000]);
 });
 
 test("uses a targeted site search only for one incomplete keyword and confirms the article date", async (t) => {
@@ -192,7 +190,7 @@ test("uses a targeted site search only for one incomplete keyword and confirms t
   const requested: string[] = [];
   const siteQueries: string[] = [];
   const source = createUdnSource({
-    requestIntervalMs: 0,
+    wait: async () => {},
     topics,
     request: async (input) => {
       const url = new URL(String(input));
@@ -267,7 +265,7 @@ test("refreshes UDN robots rules when the site-search provider fails", async (t)
   ];
   let robotsReads = 0;
   const source = createUdnSource({
-    requestIntervalMs: 0,
+    wait: async () => {},
     topics,
     request: async (input) => {
       const url = new URL(String(input));
@@ -300,7 +298,7 @@ test("uses a permitted site-search lead when robots blocks the station-search pa
   const requests: string[] = [];
   const siteQueries: string[] = [];
   const source = createUdnSource({
-    requestIntervalMs: 0,
+    wait: async () => {},
     topics: [{ id: "one", name: "測試主題", keywords: ["遺產稅"] }],
     request: async (input) => {
       const url = new URL(String(input));
@@ -347,7 +345,7 @@ test("uses one targeted site search after a station-search 403 and refreshed rob
   const requests: string[] = [];
   const siteQueries: string[] = [];
   const source = createUdnSource({
-    requestIntervalMs: 0,
+    wait: async () => {},
     topics: [{ id: "income-tax", name: "所得稅", keywords: ["綜合所得稅"] }],
     request: async (input) => {
       const url = new URL(String(input));
@@ -394,7 +392,7 @@ test("stops before bulk site searches when multiple station queries return 403",
   const stationRequests: string[] = [];
   const siteQueries: string[] = [];
   const source = createUdnSource({
-    requestIntervalMs: 0,
+    wait: async () => {},
     request: async (input) => {
       const url = new URL(String(input));
       if (url.pathname === "/robots.txt") {
