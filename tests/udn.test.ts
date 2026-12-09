@@ -182,6 +182,40 @@ test("uses a targeted site search only for one incomplete keyword and confirms t
   );
 });
 
+test("refreshes UDN robots rules when the site-search provider fails", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-udn-site-error-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const topics = [
+    { id: "inheritance-gift-tax", name: "遺產及贈與稅", keywords: ["遺產稅"] },
+  ];
+  let robotsReads = 0;
+  const source = createUdnSource({
+    topics,
+    request: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/robots.txt") {
+        robotsReads++;
+        return new Response("User-agent: financial-tax-news\\nAllow: /\\n");
+      }
+      return new Response('<div class="load-more">載入更多</div>');
+    },
+    siteSearch: {
+      async search() {
+        throw new Error("search provider unavailable");
+      },
+    },
+    userAgent: "financial-tax-news",
+  });
+  const runs = openSearchRuns(directory, { sources: [source] });
+  t.after(runs.close);
+
+  const result = await runs.submit(window).completion;
+
+  assert.equal(robotsReads, 3);
+  assert.equal(result.status, "partial");
+  assert.match(result.followUps[0]?.detail ?? "", /重新檢查 UDN robots.txt/);
+});
+
 test("uses a permitted site-search lead when robots blocks the station-search path", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-udn-robots-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

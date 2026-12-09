@@ -766,6 +766,12 @@ export function createUdnSearchTool({
             ),
           );
         } catch (error) {
+          let robotsDetail = "";
+          try {
+            robots = await readRobots("https://udn.com", request, userAgent);
+          } catch (robotsError) {
+            robotsDetail = ` 重新讀取 robots.txt 失敗：${robotsError instanceof Error ? robotsError.message : String(robotsError)}`;
+          }
           save(
             keywordEvidence(
               entry.keyword,
@@ -775,7 +781,7 @@ export function createUdnSearchTool({
               [],
               [
                 followUp(
-                  `site: 補查失敗：${error instanceof Error ? error.message : String(error)}`,
+                  `site: 補查失敗：${error instanceof Error ? error.message : String(error)}。已重新檢查 UDN robots.txt。${robotsDetail}`,
                   entry.keyword,
                 ),
               ],
