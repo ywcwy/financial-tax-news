@@ -9,7 +9,10 @@ export interface ArticleVerifier {
   userAgent: string;
   request: typeof fetch;
   identity(url: URL): string | null;
-  parse(html: string): { title: string; date: string | null; rawDate: string };
+  parse(
+    html: string,
+    url: URL,
+  ): { title: string; date: string | null; rawDate: string };
 }
 
 interface VerifiedArticle {
@@ -26,6 +29,7 @@ type ArticleFallbackResult =
   | {
       kind: "keyword";
       query: string;
+      attempted: boolean;
       articles: VerifiedArticle[];
       verifiedIdentities: ReadonlySet<string>;
       issues: VerificationIssue[];
@@ -87,6 +91,7 @@ export async function verifySiteSearchArticles({
   const result = {
     kind: "keyword" as const,
     query,
+    attempted: false,
     articles,
     verifiedIdentities,
     issues,
@@ -96,7 +101,7 @@ export async function verifySiteSearchArticles({
     readRobots(articleScope.origin, sendRequest, userAgent);
   const robotsUrl = new URL("/robots.txt", articleScope).href;
 
-  let robots: string;
+  let robots: string | undefined;
   try {
     robots = await readRules();
   } catch (error) {
@@ -127,6 +132,7 @@ export async function verifySiteSearchArticles({
       }
       return "已重新讀取 robots.txt。";
     } catch (error) {
+      robots = undefined;
       return `重新讀取 robots.txt 失敗：${errorText(error)}`;
     }
   };
@@ -134,6 +140,7 @@ export async function verifySiteSearchArticles({
   let candidates: Awaited<ReturnType<SiteSearchTool["search"]>>;
   try {
     await waitBeforeRequest(wait, random);
+    result.attempted = true;
     candidates = await siteSearch.search(query);
   } catch (error) {
     const errorMessage = errorText(error);
@@ -149,6 +156,7 @@ export async function verifySiteSearchArticles({
   const seen = new Set<string>();
   const blocked = new Map<string, VerificationIssue>();
   for (const candidate of candidates) {
+    if (robots === undefined) break;
     const url = candidateUrl(candidate.url, articleScope);
     if (!url) continue;
     const identity = verifier.identity(url);
@@ -193,7 +201,7 @@ export async function verifySiteSearchArticles({
         });
         continue;
       }
-      const { title: originalTitle, date, rawDate } = verifier.parse(text);
+      const { title: originalTitle, date, rawDate } = verifier.parse(text, url);
       const title = originalTitle.trim() || item.title;
       const validDate = date !== null && isDate(date) ? date : null;
       if (!validDate || !title) {

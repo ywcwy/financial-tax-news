@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { mediaSearchTopics } from "../src/media-search-settings.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
@@ -114,12 +115,25 @@ test("runs the media profile into an independent output with no government sourc
   );
   assert.deepEqual(
     output.sources.map(({ id }: { id: string }) => id),
-    ["udn-news", "money-udn-news"],
+    ["udn-news", "money-udn-news", "ctee-news"],
   );
   assert.equal(output.items.length, 0);
   assert.equal(output.source, null);
   assert.deepEqual(output.announcements, []);
-  assert.deepEqual(output.keywordSearches, []);
+  const configuredKeywords = [
+    ...new Set(mediaSearchTopics.flatMap(({ keywords }) => keywords)),
+  ];
+  assert.deepEqual(
+    output.keywordSearches.map(({ keyword }: { keyword: string }) => keyword),
+    configuredKeywords,
+  );
+  assert.ok(
+    output.keywordSearches.every(
+      (search: { sourceId: string; collectionMethod: string }) =>
+        search.sourceId === "ctee-news" &&
+        search.collectionMethod === "not_run",
+    ),
+  );
   assert.match(output.followUps[0].detail, /robots\.txt/);
 });
 
