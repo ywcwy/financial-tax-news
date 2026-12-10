@@ -13,6 +13,7 @@ import {
   type MediaSearchTopic,
 } from "../../media-search-settings.ts";
 import { waitBeforeRequest } from "../request-delay.ts";
+import { verifySiteSearchArticles } from "./article-fallback.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import { readRobots, robotsAllows } from "../robots.ts";
 import {
@@ -307,102 +308,6 @@ async function refreshRobots(
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : String(error),
-    };
-  }
-}
-
-async function articleFromSiteSearch(
-  candidate: { title: string; url: string },
-  request: typeof fetch,
-  userAgent: string,
-  robots: string,
-  window: SearchWindow,
-  keyword: string,
-  topicIds: string[],
-  query: string,
-  reason: string,
-): Promise<{ item?: SearchItem; issue?: FollowUp }> {
-  const allowedUrl = canonicalArticleUrl(
-    candidate.url,
-    new URL(UDN_SEARCH_URL),
-  );
-  if (!allowedUrl) {
-    return {
-      issue: followUp("site: 查詢找到非允許 host 的網址，已排除。", keyword),
-    };
-  }
-  const url = new URL(allowedUrl);
-  if (!robotsAllows(robots, url, userAgent)) {
-    return {
-      issue: followUp("robots.txt 不允許讀取 site: 命中的原文頁。", keyword),
-    };
-  }
-  try {
-    const { response, text } = await responseText(request, url, userAgent);
-    if (!response.ok) {
-      let detail = `讀取 site: 命中的原文回傳 HTTP ${response.status}。`;
-      try {
-        const currentRobots = await readRobots(
-          "https://udn.com",
-          request,
-          userAgent,
-        );
-        if (!robotsAllows(currentRobots, url, userAgent)) {
-          detail =
-            "讀取 site: 命中的原文失敗，重新讀取的 robots.txt 禁止該路徑。";
-        }
-      } catch (error) {
-        detail += ` 重新讀取 robots.txt 失敗：${error instanceof Error ? error.message : String(error)}`;
-      }
-      return {
-        issue: followUp(detail, keyword),
-      };
-    }
-    const date = articleDate(text);
-    if (!date.date) {
-      return {
-        issue: followUp("原文沒有可確認的刊登日期。", keyword),
-      };
-    }
-    if (date.date < window.start || date.date > window.end) return {};
-    const title = articleTitle(text) || candidate.title.trim();
-    if (!title) {
-      return {
-        issue: followUp("原文沒有可確認的標題。", keyword),
-      };
-    }
-    return {
-      item: evidenceItem(
-        {
-          title,
-          url: url.href,
-          date: date.date,
-          rawDate: date.raw,
-        },
-        keyword,
-        topicIds,
-        "site_search",
-        query,
-        url.href,
-        reason,
-      ),
-    };
-  } catch (error) {
-    let detail = `讀取 site: 命中的原文失敗：${error instanceof Error ? error.message : String(error)}`;
-    try {
-      const currentRobots = await readRobots(
-        "https://udn.com",
-        request,
-        userAgent,
-      );
-      if (!robotsAllows(currentRobots, url, userAgent)) {
-        detail += "；重新讀取的 robots.txt 禁止該路徑。";
-      }
-    } catch (robotsError) {
-      detail += `；重新讀取 robots.txt 失敗：${robotsError instanceof Error ? robotsError.message : String(robotsError)}`;
-    }
-    return {
-      issue: followUp(detail, keyword),
     };
   }
 }
@@ -881,113 +786,71 @@ export function createUdnSearchTool({
           return { status: "partial", stopReason: "coverage_unverified" };
         }
 
-        for (const entry of pending) {
-          progress?.(`準備補查關鍵字「${entry.keyword}」。`);
-          const query = `site:${UDN_HOST} ${entry.keyword}`;
-          try {
-            robots = await readRobots(
-              "https://udn.com",
-              sendRequest,
-              userAgent,
-            );
-          } catch (error) {
-            save({
-              items: [],
-              followUps: [
-                followUp(
-                  `補查前重新讀取 robots.txt 失敗：${error instanceof Error ? error.message : String(error)}`,
+        const fallback = await verifySiteSearchArticles({
+          keywords: pending.map(({ keyword }) => keyword),
+          window,
+          siteSearch,
+          wait,
+          random,
+          verifier: {
+            articleScope: new URL("https://udn.com/news/story/"),
+            userAgent,
+            request,
+            identity: (url) =>
+              /^\/news\/story\/\d+\/\d+\/?$/.test(url.pathname)
+                ? url.pathname.replace(/\/$/, "")
+                : null,
+            parse: (html) => {
+              const date = articleDate(html);
+              return {
+                title: articleTitle(html),
+                date: date.date,
+                rawDate: date.raw,
+              };
+            },
+          },
+        });
+        if (fallback.kind === "keyword") {
+          const [entry] = pending;
+          if (entry) {
+            const items = fallback.articles.map(
+              ({ title, url, date, rawDate }) =>
+                evidenceItem(
+                  { title, url, date, rawDate },
                   entry.keyword,
+                  entry.topicIds,
+                  "site_search",
+                  fallback.query,
+                  url,
+                  entry.reason,
                 ),
-              ],
-            });
-            continue;
-          }
-          if (!siteSearch) {
-            save(
-              keywordEvidence(
-                entry.keyword,
-                entry.topicIds,
-                "site_search",
-                query,
-                [],
-                [
-                  followUp(
-                    `${entry.reason} 尚未設定網路搜尋供應者，無法執行「${query}」。`,
-                    entry.keyword,
-                  ),
-                ],
-                entry.reason,
-              ),
             );
-            continue;
-          }
-          try {
-            const candidates = await siteSearch.search(query);
-            const items: SearchItem[] = [];
-            const followUps: FollowUp[] = [];
-            const seenCandidateUrls = new Set<string>();
-            for (const candidate of candidates) {
-              if (seenCandidateUrls.has(candidate.url)) continue;
-              seenCandidateUrls.add(candidate.url);
-              const confirmed = await articleFromSiteSearch(
-                candidate,
-                sendRequest,
-                userAgent,
-                robots,
-                window,
-                entry.keyword,
-                entry.topicIds,
-                query,
-                entry.reason,
-              );
-              if (confirmed.item) items.push(confirmed.item);
-              if (confirmed.issue) followUps.push(confirmed.issue);
-            }
-            if (!candidates.length) {
-              followUps.push(
-                followUp("site: 查詢沒有可核實的原文線索。", entry.keyword),
-              );
-            }
             save(
               keywordEvidence(
                 entry.keyword,
                 entry.topicIds,
                 "site_search",
-                query,
+                fallback.query,
                 items,
-                followUps,
-                entry.reason,
-              ),
-            );
-          } catch (error) {
-            let robotsDetail = "";
-            try {
-              robots = await readRobots(
-                "https://udn.com",
-                sendRequest,
-                userAgent,
-              );
-            } catch (robotsError) {
-              robotsDetail = ` 重新讀取 robots.txt 失敗：${robotsError instanceof Error ? robotsError.message : String(robotsError)}`;
-            }
-            save(
-              keywordEvidence(
-                entry.keyword,
-                entry.topicIds,
-                "site_search",
-                query,
-                [],
-                [
-                  followUp(
-                    `site: 補查失敗：${error instanceof Error ? error.message : String(error)}。已重新檢查 UDN robots.txt。${robotsDetail}`,
-                    entry.keyword,
-                  ),
-                ],
+                fallback.issues.map(({ detail, item, diagnostic }) =>
+                  followUp(detail, entry.keyword, { item, diagnostic }),
+                ),
                 entry.reason,
               ),
             );
           }
+        } else if (fallback.kind === "batch_blocked") {
+          save({
+            items: [],
+            followUps: [
+              followUp(
+                `${pending.length} 個關鍵字需要補查，將形成大量 site: 查詢；已停止並等待使用者決定。`,
+                "全部關鍵字",
+              ),
+            ],
+          });
         }
+
         const hasFollowUps = evidence.some(
           (entry) => entry.followUps.length > 0,
         );

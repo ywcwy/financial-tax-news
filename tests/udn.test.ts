@@ -566,3 +566,49 @@ test("stops before bulk site searches when multiple station queries return 403",
   assert.equal(result.status, "partial");
   assert.match(result.followUps[0]?.detail ?? "", /等待使用者決定/);
 });
+
+test("leaves an out-of-window UDN article pending when site search finds no confirmed result", async (t) => {
+  const directory = mkdtempSync(
+    join(tmpdir(), "tax-radar-udn-outside-fallback-"),
+  );
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const topics = [{ id: "tax", name: "稅務", keywords: ["遺產稅"] }];
+  const source = createUdnSource({
+    wait: async () => {},
+    browserFactory: async () => {
+      throw new Error("browser unavailable in test");
+    },
+    topics,
+    request: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/robots.txt")
+        return new Response("User-agent: *\\nAllow: /\\n");
+      if (url.pathname.startsWith("/news/story/")) {
+        return new Response(
+          '<meta property="article:published_time" content="2026-12-01T08:00:00+08:00">',
+        );
+      }
+      return new Response('<div class="load-more">載入更多</div>');
+    },
+    siteSearch: {
+      async search() {
+        return [
+          { title: "窗外報導", url: "https://udn.com/news/story/7339/100" },
+        ];
+      },
+    },
+    userAgent: "financial-tax-news",
+  });
+  const runs = openSearchRuns(directory, { sources: [source] });
+  t.after(runs.close);
+
+  const result = await runs.submit(window).completion;
+
+  assert.equal(result.status, "partial");
+  assert.equal(result.items.length, 0);
+  assert.ok(
+    result.followUps.some(({ detail }) =>
+      /沒有可核實的時間窗內原文/.test(detail),
+    ),
+  );
+});

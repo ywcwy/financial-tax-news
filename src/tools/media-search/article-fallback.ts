@@ -137,8 +137,10 @@ export async function verifySiteSearchArticles({
     candidates = await siteSearch.search(query);
   } catch (error) {
     const errorMessage = errorText(error);
+    const sourceName =
+      articleScope.hostname === "udn.com" ? "UDN" : articleScope.hostname;
     issues.push({
-      detail: `site: 補查失敗：${errorMessage}；${await refreshRules()}`,
+      detail: `site: 補查失敗：${errorMessage}。已重新檢查 ${sourceName} robots.txt。${await refreshRules()}`,
       diagnostic: { stage: "site_search", errorMessage },
     });
     return result;
