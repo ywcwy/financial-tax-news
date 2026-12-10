@@ -17,11 +17,13 @@ export async function readMediaPage(
   url: URL,
   userAgent: string,
   stage: "station_search" | "article_fetch",
+  form?: URLSearchParams,
 ) {
   const response = await request(url, {
     headers: { "User-Agent": userAgent },
     signal: AbortSignal.timeout(20_000),
     redirect: "manual",
+    ...(form && { method: "POST", body: form }),
   });
   const text = await response.text();
   const diagnostic = {
