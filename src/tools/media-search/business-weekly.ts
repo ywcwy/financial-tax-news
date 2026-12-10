@@ -27,6 +27,7 @@ const endpoint = new URL("/Search/GetSolrSearchData", origin);
 const userAgent = "financial-tax-news/1.0";
 const rowSelector = "li:has(.article_item)";
 const maxPages = 20;
+const requestTimeoutMs = 40_000;
 
 interface Options {
   request?: typeof fetch;
@@ -158,7 +159,7 @@ function createTool({
   topics = mediaSearchTopics,
 }: Options): SearchTool {
   const send = pacedFetch(request, wait, random);
-  const readRules = () => readRobots(origin, send, userAgent);
+  const readRules = () => readRobots(origin, send, userAgent, requestTimeoutMs);
   const robotsUrl = new URL("/robots.txt", origin).href;
 
   return {
@@ -227,6 +228,7 @@ function createTool({
               userAgent,
               "station_search",
               new URLSearchParams({ wd: keyword, page: String(page) }),
+              requestTimeoutMs,
             );
             pageEvidence.httpStatus = diagnostic.httpStatus;
             pageEvidence.contentType = diagnostic.contentType;
@@ -489,6 +491,7 @@ function createTool({
             articleScope: new URL(origin),
             userAgent,
             request,
+            timeoutMs: requestTimeoutMs,
             identity: originalArticleIdentity,
             parse: parseOriginalArticle,
           },

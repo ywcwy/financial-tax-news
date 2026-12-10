@@ -24,10 +24,11 @@ export async function readMediaPage(
   userAgent: string,
   stage: "station_search" | "article_fetch",
   form?: URLSearchParams,
+  timeoutMs = 20_000,
 ) {
   const response = await request(url, {
     headers: { "User-Agent": userAgent },
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs),
     redirect: "manual",
     ...(form && { method: "POST", body: form }),
   });

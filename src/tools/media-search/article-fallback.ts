@@ -12,6 +12,7 @@ export interface ArticleVerifier {
   articleScope: URL;
   userAgent: string;
   request: typeof fetch;
+  timeoutMs?: number;
   identity(url: URL): string | null;
   parse(
     html: string,
@@ -82,7 +83,7 @@ export async function verifySiteSearchArticles({
   if (keyword === undefined) return { kind: "no_pending" };
   if (!verifier) return { kind: "verifier_missing" };
 
-  const { articleScope, userAgent, request } = verifier;
+  const { articleScope, userAgent, request, timeoutMs } = verifier;
   const query = `site:${articleScope.hostname} ${keyword}`;
   const articles: VerifiedArticle[] = [];
   const verifiedIdentities = new Set<string>();
@@ -98,7 +99,7 @@ export async function verifySiteSearchArticles({
   };
   const sendRequest = pacedFetch(request, wait, random);
   const readRules = () =>
-    readRobots(articleScope.origin, sendRequest, userAgent);
+    readRobots(articleScope.origin, sendRequest, userAgent, timeoutMs);
   const robotsUrl = new URL("/robots.txt", articleScope).href;
 
   let robots: string;
@@ -181,6 +182,8 @@ export async function verifySiteSearchArticles({
         url,
         userAgent,
         "article_fetch",
+        undefined,
+        timeoutMs,
       );
       if (!response.ok) {
         const detail = `讀取 site: 命中的原文回傳 HTTP ${response.status}。 ${await refreshRules(url)}`;
