@@ -252,6 +252,167 @@ test("distinguishes a confirmed empty result from a repeated page with missing c
     repeated?.search?.diagnostic?.pagination?.pages.at(-1)?.overlap,
     2,
   );
-  assert.equal(repeated?.items.length, 2);
+  assert.equal(evidence.flatMap(({ items }) => items).length, 2);
   assert.match(repeated?.followUps[0]?.detail ?? "", /沒有新增文章網址/);
+  const fallback = evidence.at(-1);
+  assert.ok(fallback && !("requested" in fallback));
+  assert.equal(fallback.search?.collectionMethod, "not_run");
+});
+
+test("reports changed totals and the page limit while retaining verified results", async () => {
+  const evidence: SearchEvidence[] = [];
+  const source = createBusinessWeeklySource({
+    wait,
+    topics: [{ id: "tax", name: "稅務", keywords: ["總筆數變動", "達到上限"] }],
+    request: async (input, init) => {
+      if (new URL(String(input)).pathname === "/robots.txt") {
+        return new Response(allow);
+      }
+      const form = new URLSearchParams(String(init?.body));
+      const page = Number(form.get("page"));
+      const rows = capturedRows(1)
+        .replace("3018870", String(3018870 + page * 10))
+        .replace("3017050", String(3017050 + page * 10));
+      const total = form.get("wd") === "總筆數變動" && page > 1 ? 49 : 50;
+      return stationResponse(withTotal(rows, total));
+    },
+  });
+  const result = await source
+    .createTool()
+    .search(window, (entry) => evidence.push(entry));
+  const [changed, capped] = evidence.flatMap((entry) =>
+    "requested" in entry ? [] : [entry],
+  );
+  assert.equal(result.status, "partial");
+  assert.deepEqual(
+    changed?.search?.diagnostic?.pagination?.pages.map(
+      ({ reportedTotal }) => reportedTotal,
+    ),
+    [50, 49],
+  );
+  assert.match(changed?.followUps[0]?.detail ?? "", /總筆數不一致/);
+  assert.equal(
+    evidence
+      .flatMap(({ items }) => items)
+      .filter(
+        ({ keywordMatches }) => keywordMatches?.[0]?.keyword === "達到上限",
+      ).length,
+    40,
+  );
+  assert.equal(capped?.search?.diagnostic?.pagination?.pages.length, 20);
+  assert.equal(
+    capped?.search?.diagnostic?.pagination?.stopReason,
+    "maximum_pages_reached",
+  );
+});
+
+test("keeps valid rows from a response with a missing total and targets isolated keyword failures", async () => {
+  const evidence: SearchEvidence[] = [];
+  const queries: string[] = [];
+  const source = createBusinessWeeklySource({
+    wait,
+    topics: [
+      {
+        id: "tax",
+        name: "稅務",
+        keywords: ["缺少總筆數", "伺服器錯誤", "成功"],
+      },
+    ],
+    request: async (input, init) => {
+      if (new URL(String(input)).pathname === "/robots.txt")
+        return new Response(allow);
+      const keyword = new URLSearchParams(String(init?.body)).get("wd");
+      if (keyword === "缺少總筆數") return stationResponse(capturedRows(1));
+      if (keyword === "伺服器錯誤") return new Response("", { status: 503 });
+      return stationResponse(withTotal("", 0));
+    },
+    siteSearch: {
+      async search(query) {
+        queries.push(query);
+        return [];
+      },
+    },
+  });
+  const result = await source
+    .createTool()
+    .search(window, (entry) => evidence.push(entry));
+
+  assert.equal(result.status, "partial");
+  assert.deepEqual(queries, [
+    `site:${host} 缺少總筆數`,
+    `site:${host} 伺服器錯誤`,
+  ]);
+  assert.equal(evidence.flatMap(({ items }) => items).length, 2);
+  const firstIssue = evidence[0]?.followUps[0];
+  assert.match(firstIssue?.detail ?? "", /未回傳有效的結果總筆數/);
+  assert.equal(
+    firstIssue?.diagnostic?.pagination?.pages[0]?.matchedElements,
+    2,
+  );
+});
+
+test("resolves a missing date when the same article is dated on a later page", async () => {
+  const evidence: SearchEvidence[] = [];
+  const source = createBusinessWeeklySource({
+    wait,
+    topics: [{ id: "tax", name: "稅務", keywords: ["遺產稅"] }],
+    request: async (input, init) => {
+      if (new URL(String(input)).pathname === "/robots.txt")
+        return new Response(allow);
+      const page = new URLSearchParams(String(init?.body)).get("page");
+      return page === "1"
+        ? stationResponse(
+            withTotal(capturedRows(1).replace("2026.12.03", "未標示"), 4),
+          )
+        : stationResponse(withTotal(capturedRows(1) + capturedRows(2), 4));
+    },
+  });
+  const result = await source
+    .createTool()
+    .search(window, (entry) => evidence.push(entry));
+
+  assert.equal(result.status, "complete");
+  assert.equal(evidence.flatMap(({ followUps }) => followUps).length, 0);
+  const hits = evidence.flatMap(({ items }) => items);
+  assert.equal(hits.filter(({ url }) => url.endsWith("3018870")).length, 1);
+  assert.equal(
+    hits.find(({ url }) => url.endsWith("3018870"))?.publicationDate,
+    "2026-12-03",
+  );
+});
+
+test("uses the original date when a fallback confirms a conflicting station date", async () => {
+  const evidence: SearchEvidence[] = [];
+  const original = `https://${host}/business/blog/3018870`;
+  const source = createBusinessWeeklySource({
+    wait,
+    topics: [{ id: "tax", name: "稅務", keywords: ["遺產稅"] }],
+    request: async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/robots.txt") return new Response(allow);
+      if (url.href === original) {
+        return new Response(
+          fixture("article.html").replace("2026-12-03T", "2026-07-14T"),
+        );
+      }
+      const page = new URLSearchParams(String(init?.body)).get("page");
+      return page === "1"
+        ? stationResponse(withTotal(capturedRows(1), 3))
+        : new Response("", { status: 403 });
+    },
+    siteSearch: {
+      async search() {
+        return [{ title: "以原文為準", url: original }];
+      },
+    },
+  });
+  const result = await source
+    .createTool()
+    .search(window, (entry) => evidence.push(entry));
+
+  assert.equal(result.status, "partial");
+  assert.deepEqual(
+    evidence.flatMap(({ items }) => items.map(({ url }) => url)),
+    [`https://${host}/business/blog/3017050`],
+  );
 });

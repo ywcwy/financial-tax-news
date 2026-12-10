@@ -1,6 +1,12 @@
 import type { SearchDiagnostic } from "../../search.ts";
 import { waitBeforeRequest } from "../request-delay.ts";
 
+export function mediaErrorMessage(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error))
+    .split("\n", 1)[0]!
+    .slice(0, 300);
+}
+
 export function pacedFetch(
   request: typeof fetch,
   wait?: (milliseconds: number) => Promise<void>,
