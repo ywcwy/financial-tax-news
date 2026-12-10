@@ -3,8 +3,11 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { defaultSearchProfile } from "./search-catalog.ts";
 import { defaultMediaSearchProfile } from "./media-search-catalog.ts";
+import { uniqueMediaKeywords } from "./media-search-settings.ts";
 import { openSearchRuns } from "./search-runs.ts";
 import { searchWindow } from "./search.ts";
+import { createCteeSource } from "./tools/media-search/ctee.ts";
+import { createEndpointSiteSearch } from "./tools/site-search.ts";
 
 const usage =
   "npm run search -- --start YYYY-MM-DD --end YYYY-MM-DD [--profile official|media] [--source ID ...] [--output directory]";
@@ -18,6 +21,8 @@ async function main(argv: string[]) {
       profile: { type: "string" },
       source: { type: "string", multiple: true },
       output: { type: "string" },
+      "site-search-endpoint": { type: "string" },
+      "ctee-fallback-keyword": { type: "string", multiple: true },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -35,6 +40,11 @@ async function main(argv: string[]) {
       `${usage}\n未指定來源時搜尋所選設定的全部來源。媒體與官方來源分開執行及輸出。可重複使用 --source。\n可用來源：${profile.sources.map(({ id }) => id).join("、")}。\n時區為 ${profile.timeZone}，含起訖日。結束碼：0 完成、2 部分完成、1 指令或輸出錯誤。`,
     );
     console.log(outputHint);
+    if (profileName === "media") {
+      console.log(
+        "工商時報補查：--site-search-endpoint URL [--ctee-fallback-keyword 關鍵字 ...]",
+      );
+    }
     return;
   }
   const window = searchWindow(
@@ -51,6 +61,33 @@ async function main(argv: string[]) {
       `來源須為 ${profile.sources.map(({ id }) => id).join(" 或 ")}。`,
     );
   }
+  const endpoint = values["site-search-endpoint"];
+  const fallbackKeywords = values["ctee-fallback-keyword"];
+  if (endpoint !== undefined && !selectedSourceIds.includes("ctee-news")) {
+    throw new Error("--site-search-endpoint 須搭配工商時報來源。");
+  }
+  if (fallbackKeywords) {
+    if (endpoint === undefined)
+      throw new Error(
+        "--ctee-fallback-keyword 須搭配 --site-search-endpoint。",
+      );
+    const configured = new Set(
+      uniqueMediaKeywords().map(({ keyword }) => keyword),
+    );
+    if (fallbackKeywords.some((keyword) => !configured.has(keyword)))
+      throw new Error("補查關鍵字須來自工商時報搜尋設定。");
+  }
+  const sources =
+    endpoint === undefined
+      ? profile.sources
+      : profile.sources.map((source) =>
+          source.id === "ctee-news"
+            ? createCteeSource({
+                siteSearch: createEndpointSiteSearch(endpoint),
+                fallbackKeywords,
+              })
+            : source,
+        );
   const sourceDirectory =
     selectedSourceIds.length === profile.sources.length
       ? ""
@@ -61,7 +98,7 @@ async function main(argv: string[]) {
       : resolve(values.output);
   mkdirSync(directory, { recursive: true });
   const runs = openSearchRuns(directory, {
-    sources: profile.sources,
+    sources,
     logProgress: console.log,
   });
   try {

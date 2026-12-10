@@ -2,7 +2,7 @@ import { isDate, type FollowUp, type SearchWindow } from "../../search.ts";
 import { waitBeforeRequest } from "../request-delay.ts";
 import { readRobots, robotsAllows, robotsAllowsInScope } from "../robots.ts";
 import type { SiteSearchTool } from "../site-search.ts";
-import { pacedFetch, readMediaPage } from "./media-request.ts";
+import { mediaErrorText, pacedFetch, readMediaPage } from "./media-request.ts";
 
 export interface ArticleVerifier {
   articleScope: URL;
@@ -34,12 +34,6 @@ type ArticleFallbackResult =
       verifiedIdentities: ReadonlySet<string>;
       issues: VerificationIssue[];
     };
-
-function errorText(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error))
-    .split("\n", 1)[0]!
-    .slice(0, 300);
-}
 
 function candidateUrl(href: string, scope: URL): URL | null {
   if (!href.trim() || href.trim().startsWith("#")) return null;
@@ -105,7 +99,7 @@ export async function verifySiteSearchArticles({
   try {
     robots = await readRules();
   } catch (error) {
-    const errorMessage = errorText(error);
+    const errorMessage = mediaErrorText(error);
     issues.push({
       detail: `補查前重新讀取 robots.txt 失敗：${errorMessage}`,
       diagnostic: { stage: "robots", url: robotsUrl, errorMessage },
@@ -133,7 +127,7 @@ export async function verifySiteSearchArticles({
       return "已重新讀取 robots.txt。";
     } catch (error) {
       robots = undefined;
-      return `重新讀取 robots.txt 失敗：${errorText(error)}`;
+      return `重新讀取 robots.txt 失敗：${mediaErrorText(error)}`;
     }
   };
 
@@ -143,7 +137,7 @@ export async function verifySiteSearchArticles({
     result.attempted = true;
     candidates = await siteSearch.search(query);
   } catch (error) {
-    const errorMessage = errorText(error);
+    const errorMessage = mediaErrorText(error);
     const sourceName =
       articleScope.hostname === "udn.com" ? "UDN" : articleScope.hostname;
     issues.push({
@@ -205,10 +199,11 @@ export async function verifySiteSearchArticles({
       const title = originalTitle.trim() || item.title;
       const validDate = date !== null && isDate(date) ? date : null;
       if (!validDate || !title) {
+        const detail = !validDate
+          ? "原文沒有可確認的刊登日期。"
+          : "原文沒有可確認的標題。";
         issues.push({
-          detail: !validDate
-            ? "原文沒有可確認的刊登日期。"
-            : "原文沒有可確認的標題。",
+          detail: `${detail}${await refreshRules(url)}`,
           item: {
             title: title || null,
             url: url.href,
@@ -228,7 +223,7 @@ export async function verifySiteSearchArticles({
         articles.push({ title, url: url.href, date: validDate, rawDate });
       }
     } catch (error) {
-      const errorMessage = `讀取 site: 命中的原文失敗：${errorText(error)}；${await refreshRules(url)}`;
+      const errorMessage = `讀取 site: 命中的原文失敗：${mediaErrorText(error)}；${await refreshRules(url)}`;
       issues.push({
         detail: errorMessage,
         item,

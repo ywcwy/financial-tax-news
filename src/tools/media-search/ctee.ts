@@ -14,7 +14,7 @@ import { readRobots, robotsAllows } from "../robots.ts";
 import type { SearchEvidence, SourceDefinition } from "../search-tool.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import { verifySiteSearchArticles } from "./article-fallback.ts";
-import { pacedFetch, readMediaPage } from "./media-request.ts";
+import { mediaErrorText, pacedFetch, readMediaPage } from "./media-request.ts";
 
 const origin = "https://www.ctee.com.tw";
 const articleScope = new URL("/news/", origin);
@@ -31,6 +31,7 @@ interface CteeOptions {
   random?: () => number;
   wait?: (milliseconds: number) => Promise<void>;
   siteSearch?: SiteSearchTool;
+  fallbackKeywords?: readonly string[];
   topics?: readonly MediaSearchTopic[];
 }
 
@@ -86,28 +87,42 @@ function parseOriginal(html: string, url: URL) {
 function parseListing(html: string, url: URL) {
   const $ = load(html);
   const main = $("main").first();
-  const articles = main
-    .find("article")
-    .toArray()
-    .flatMap((element) => {
-      const row = $(element);
-      const anchor = row.find("h2 a[href], h3 a[href]").first();
-      const href = anchor.attr("href");
-      const articleUrl = href ? URL.parse(href, url) : null;
-      const identity = articleUrl && articleIdentity(articleUrl);
-      if (!identity || !articleUrl) return [];
-      articleUrl.hash = "";
-      return [
-        {
-          identity,
-          url: articleUrl.href,
-          title: anchor.text().replace(/\s+/g, " ").trim(),
-          rawDate: publicationText(
-            row.find('[itemprop="datePublished"]').first(),
-          ),
-        },
-      ];
+  const results = main
+    .find('[aria-label="搜尋結果"], #search-results, .search-results')
+    .first();
+  const rows = results.find("article");
+  let unrecognizedRows = 0;
+  const articles = rows.toArray().flatMap((element) => {
+    const row = $(element);
+    const heading = row.find("h2 a[href], h3 a[href]").first();
+    const articleLinks = row.find("a[href]").filter((_, element) => {
+      const href = $(element).attr("href");
+      const link = href ? URL.parse(href, url) : null;
+      return Boolean(link && articleIdentity(link));
     });
+    const candidate = heading.length ? heading : articleLinks.first();
+    const href = candidate.attr("href");
+    const articleUrl = href ? URL.parse(href, url) : null;
+    const identity = articleUrl && articleIdentity(articleUrl);
+    if (!identity || !articleUrl) {
+      if (!articleUrl || articleUrl.hostname === articleScope.hostname)
+        unrecognizedRows++;
+      return [];
+    }
+    articleUrl.hash = "";
+    return [
+      {
+        identity,
+        url: articleUrl.href,
+        title: (candidate.text().trim() || row.find("h2, h3").first().text())
+          .replace(/\s+/g, " ")
+          .trim(),
+        rawDate: publicationText(
+          row.find('[itemprop="datePublished"]').first(),
+        ),
+      },
+    ];
+  });
   const continuation = $('[rel~="next"]').first();
   const href = continuation.attr("href");
   const next = href ? URL.parse(href, url) : null;
@@ -128,6 +143,7 @@ function parseListing(html: string, url: URL) {
     );
   return {
     articles,
+    unrecognizedRows,
     next:
       next?.origin === origin &&
       next.pathname === url.pathname &&
@@ -140,12 +156,6 @@ function parseListing(html: string, url: URL) {
       ((empty && !continuation.length) ||
         (articles.length > 0 && continuation.attr("aria-disabled") === "true")),
   };
-}
-
-function message(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error))
-    .split("\n", 1)[0]!
-    .slice(0, 300);
 }
 
 function followUp(
@@ -165,6 +175,7 @@ export function createCteeSource({
   random,
   wait,
   siteSearch,
+  fallbackKeywords,
   topics = mediaSearchTopics,
 }: CteeOptions = {}): SourceDefinition {
   return {
@@ -179,20 +190,19 @@ export function createCteeSource({
         const keywords = uniqueMediaKeywords(topics);
         const pending: (Keyword & {
           reason: string;
-          known: ReadonlySet<string>;
-          missing: Map<string, FollowUp>;
+          confirmedListingIds: ReadonlySet<string>;
+          unverifiedListingArticles: Map<string, FollowUp>;
           coverageUnverified: boolean;
         })[] = [];
         let robots: string | undefined;
         let rulesError: string | undefined;
-        let consecutiveDenials = 0;
         const refreshRules = async () => {
           try {
             robots = await readRules();
             rulesError = undefined;
           } catch (error) {
             robots = undefined;
-            rulesError = `無法讀取 robots.txt：${message(error)}`;
+            rulesError = `無法讀取 robots.txt：${mediaErrorText(error)}`;
           }
         };
 
@@ -204,8 +214,8 @@ export function createCteeSource({
           );
           progress?.(`關鍵字 ${index + 1}/${keywords.length}「${keyword}」。`);
           const items: SearchItem[] = [];
-          const known = new Set<string>();
-          const missing = new Map<string, FollowUp>();
+          const confirmedListingIds = new Set<string>();
+          const unverifiedListingArticles = new Map<string, FollowUp>();
           const visited = new Set<string>();
           let collectionMethod: KeywordSearch["collectionMethod"] = "not_run";
           let diagnostic: SearchDiagnostic = {
@@ -213,13 +223,9 @@ export function createCteeSource({
             url: robotsUrl,
           };
           let reason: string | undefined;
+          let unrecognizedRows = 0;
           let current: URL | null = url;
           while (current) {
-            if (consecutiveDenials >= 2) {
-              reason = "站內搜尋連續回傳 HTTP 403，停止後續站內請求。";
-              diagnostic = { stage: "station_search", url: current.href };
-              break;
-            }
             if (
               robots === undefined ||
               !robotsAllows(robots, current, userAgent)
@@ -230,6 +236,7 @@ export function createCteeSource({
             }
             if (visited.size >= maxPages || visited.has(current.href)) {
               reason = "站內搜尋已達頁數上限或回到已讀頁面。";
+              await refreshRules();
               break;
             }
             visited.add(current.href);
@@ -243,8 +250,6 @@ export function createCteeSource({
                 "station_search",
               );
               diagnostic = page.diagnostic;
-              consecutiveDenials =
-                page.response.status === 403 ? consecutiveDenials + 1 : 0;
               if (!page.response.ok) {
                 reason = `站內搜尋回傳 HTTP ${page.response.status}。`;
               } else if (
@@ -254,13 +259,14 @@ export function createCteeSource({
                 reason = "站內搜尋回應網址不符。";
               } else {
                 const listing = parseListing(page.text, current);
+                unrecognizedRows += listing.unrecognizedRows;
                 diagnostic.matchedElements = listing.articles.length;
                 for (const article of listing.articles) {
                   const { identity, title, url: articleUrl, rawDate } = article;
-                  if (known.has(identity)) continue;
+                  if (confirmedListingIds.has(identity)) continue;
                   const date = publicationDate(rawDate);
                   if (!title || !date) {
-                    missing.set(identity, {
+                    unverifiedListingArticles.set(identity, {
                       ...followUp(
                         keyword,
                         "站內結果缺少可確認的標題或刊登日期。",
@@ -274,8 +280,8 @@ export function createCteeSource({
                     });
                     continue;
                   }
-                  known.add(identity);
-                  missing.delete(identity);
+                  confirmedListingIds.add(identity);
+                  unverifiedListingArticles.delete(identity);
                   if (date >= window.start && date <= window.end) {
                     items.push({
                       title,
@@ -300,7 +306,7 @@ export function createCteeSource({
                 reason = "無法確認站內搜尋結果清單或續載是否完成。";
               }
             } catch (error) {
-              reason = `讀取站內搜尋失敗：${message(error)}`;
+              reason = `讀取站內搜尋失敗：${mediaErrorText(error)}`;
             }
             await refreshRules();
             if (rulesError) reason += `重新檢查時${rulesError}`;
@@ -312,16 +318,27 @@ export function createCteeSource({
             }
             break;
           }
-          if (!reason && missing.size) await refreshRules();
+          if (!reason && unrecognizedRows) {
+            reason = `有 ${unrecognizedRows} 筆站內結果無法辨識原文網址。`;
+            if (index + 1 < keywords.length) await refreshRules();
+          }
+          if (
+            !reason &&
+            unverifiedListingArticles.size &&
+            index + 1 < keywords.length
+          )
+            await refreshRules();
           const fallbackReason =
             reason ??
-            (missing.size ? "站內結果缺少可確認的標題或刊登日期。" : undefined);
+            (unverifiedListingArticles.size
+              ? "站內結果缺少可確認的標題或刊登日期。"
+              : undefined);
           if (fallbackReason) {
             pending.push({
               ...entry,
               reason: fallbackReason,
-              known,
-              missing,
+              confirmedListingIds,
+              unverifiedListingArticles,
               coverageUnverified: Boolean(reason),
             });
           }
@@ -338,25 +355,37 @@ export function createCteeSource({
           });
         }
 
-        const fallback = await verifySiteSearchArticles({
-          keywords: pending.map(({ keyword }) => keyword),
-          window,
-          siteSearch,
-          wait,
-          random,
-          verifier: {
-            articleScope,
-            userAgent,
-            request,
-            identity: articleIdentity,
-            parse: parseOriginal,
-          },
-        });
+        const approvedKeywords = new Set(fallbackKeywords);
+        const selected =
+          pending.length <= 1 && !fallbackKeywords
+            ? pending
+            : pending.filter(({ keyword }) => approvedKeywords.has(keyword));
+        const deferred = pending.filter((entry) => !selected.includes(entry));
         let partial = pending.some(
           ({ coverageUnverified }) => coverageUnverified,
         );
-        if (fallback.kind === "keyword") {
-          const { keyword, topicIds, reason, known, missing } = pending[0]!;
+        for (const {
+          keyword,
+          topicIds,
+          reason,
+          confirmedListingIds,
+          unverifiedListingArticles,
+        } of selected) {
+          const fallback = await verifySiteSearchArticles({
+            keywords: [keyword],
+            window,
+            siteSearch,
+            wait,
+            random,
+            verifier: {
+              articleScope,
+              userAgent,
+              request,
+              identity: articleIdentity,
+              parse: parseOriginal,
+            },
+          });
+          if (fallback.kind !== "keyword") continue;
           const { query } = fallback;
           const match = {
             keyword,
@@ -366,7 +395,10 @@ export function createCteeSource({
             reason,
           };
           const items: SearchItem[] = fallback.articles
-            .filter(({ url }) => !known.has(articleIdentity(new URL(url))!))
+            .filter(
+              ({ url }) =>
+                !confirmedListingIds.has(articleIdentity(new URL(url))!),
+            )
             .map(({ title, url, date, rawDate }) => ({
               title,
               url,
@@ -378,15 +410,15 @@ export function createCteeSource({
                 sourceUrl: url,
               },
             }));
-          const followUps = fallback.issues.map(
+          const followUps: FollowUp[] = fallback.issues.map(
             ({ detail, item, diagnostic }) => ({
               ...followUp(keyword, detail, diagnostic),
               item,
             }),
           );
-          for (const [identity, issue] of missing) {
+          for (const [identity, issue] of unverifiedListingArticles) {
             if (!fallback.verifiedIdentities.has(identity))
-              followUps.push({ ...issue, item: issue.item });
+              followUps.push(issue);
           }
           partial ||= followUps.length > 0;
           record({
@@ -397,15 +429,18 @@ export function createCteeSource({
               collectionMethod: fallback.attempted ? "site_search" : "not_run",
             },
           });
-        } else if (fallback.kind === "batch_blocked") {
+        }
+        if (deferred.length) {
           partial = true;
           record({
             items: [],
             followUps: [
-              ...pending.flatMap(({ missing }) => [...missing.values()]),
+              ...deferred.flatMap(({ unverifiedListingArticles }) => [
+                ...unverifiedListingArticles.values(),
+              ]),
               followUp(
                 "全部關鍵字",
-                `${pending.length} 個關鍵字需要補查；大量 site: 補查前須由使用者決定。`,
+                `${deferred.length} 個關鍵字需要補查；大量 site: 補查前須由使用者決定。`,
               ),
             ],
           });

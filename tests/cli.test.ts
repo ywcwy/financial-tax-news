@@ -175,3 +175,81 @@ test("allows selecting Economic Daily alone from the media profile", (t) => {
   assert.equal(output.source.name, "經濟日報「站內搜尋」");
   assert.deepEqual(output.sources[0].pages, []);
 });
+
+test("runs only explicitly selected CTEE fallback queries through a configured endpoint", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-ctee-cli-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const offlineFetch = `data:text/javascript,${encodeURIComponent(`
+    import timers from "node:timers/promises";
+    timers.setTimeout = async () => {};
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.host === "search.example.test") {
+        if (url.searchParams.get("q") !== "site:www.ctee.com.tw 所得稅") {
+          throw new Error("unexpected site query");
+        }
+        return Response.json([{
+          title: "搜尋線索",
+          url: "https://www.ctee.com.tw/news/20261202700001-430104"
+        }]);
+      }
+      if (url.pathname === "/robots.txt") return new Response("User-agent: *");
+      if (url.pathname.startsWith("/search/")) return new Response("", { status: 403 });
+      if (url.pathname === "/news/20261202700001-430104") {
+        return new Response('<meta property="article:published_time" content="2026-12-02"><h1>原文</h1>');
+      }
+      throw new Error("unexpected article request");
+    };
+  `)}`;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--disable-warning=ExperimentalWarning",
+      "--import",
+      offlineFetch,
+      cli,
+      "--profile",
+      "media",
+      "--source",
+      "ctee-news",
+      "--start",
+      "2026-12-02",
+      "--end",
+      "2026-12-08",
+      "--site-search-endpoint",
+      "https://search.example.test/lookup",
+      "--ctee-fallback-keyword",
+      "所得稅",
+    ],
+    { cwd: directory, encoding: "utf8", timeout: 15_000 },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 2, result.stderr);
+  const output = JSON.parse(
+    readFileSync(
+      join(directory, "output", "media", "ctee-news", "search-results.json"),
+      "utf8",
+    ),
+  );
+  const configuredKeywords = new Set(
+    mediaSearchTopics.flatMap(({ keywords }) => keywords),
+  );
+  assert.equal(
+    output.keywordSearches.filter(
+      (search: { collectionMethod: string }) =>
+        search.collectionMethod === "station_search",
+    ).length,
+    configuredKeywords.size,
+  );
+  assert.deepEqual(
+    output.keywordSearches
+      .filter(
+        (search: { collectionMethod: string }) =>
+          search.collectionMethod === "site_search",
+      )
+      .map(({ query }: { query: string }) => query),
+    ["site:www.ctee.com.tw 所得稅"],
+  );
+  assert.equal(output.items[0]?.title, "原文");
+  assert.equal(output.items[0]?.dateBasis.raw, "2026-12-02");
+});

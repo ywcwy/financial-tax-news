@@ -236,6 +236,7 @@ test("keeps redirects and invalid original dates pending alongside a verified re
     "/stories/200",
     "/robots.txt",
     "/stories/300",
+    "/robots.txt",
   ]);
   assert.deepEqual([...result.verifiedIdentities], ["100"]);
   assert.equal(result.articles.length, 1);

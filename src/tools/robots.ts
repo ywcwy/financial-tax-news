@@ -8,6 +8,17 @@ interface RobotsGroup {
   rules: RobotsRule[];
 }
 
+function normalizePath(path: string): string {
+  return path
+    .replace(/[^\x21-\x7e]+/gu, (part) => encodeURI(part))
+    .replace(/%[\da-f]{2}/gi, (octet) => {
+      const character = String.fromCharCode(
+        Number.parseInt(octet.slice(1), 16),
+      );
+      return /[\w.~\-]/.test(character) ? character : octet.toUpperCase();
+    });
+}
+
 function rulePattern(path: string): RegExp {
   const anchored = path.endsWith("$");
   const value = anchored ? path.slice(0, -1) : path;
@@ -37,7 +48,11 @@ function rulesForAgent(robotsText: string, userAgent: string): RobotsRule[] {
       group.agents.push(value.toLowerCase());
     } else if ((key === "allow" || key === "disallow") && group) {
       hasRules = true;
-      if (value) group.rules.push({ allow: key === "allow", path: value });
+      if (value)
+        group.rules.push({
+          allow: key === "allow",
+          path: normalizePath(value),
+        });
     }
   }
 
@@ -83,7 +98,7 @@ export function robotsAllows(
 ): boolean {
   return allowsPath(
     rulesForAgent(robotsText, userAgent),
-    `${target.pathname}${target.search}`,
+    normalizePath(`${target.pathname}${target.search}`),
   );
 }
 
