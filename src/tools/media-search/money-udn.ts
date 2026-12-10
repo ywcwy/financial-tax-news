@@ -12,9 +12,9 @@ import {
   uniqueMediaKeywords,
   type MediaSearchTopic,
 } from "../../media-search-settings.ts";
-import { waitBeforeRequest } from "../request-delay.ts";
 import { readRobots, robotsAllows } from "../robots.ts";
 import { verifySiteSearchArticles } from "./article-fallback.ts";
+import { pacedFetch, readMediaPage } from "./media-request.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import type {
   SearchEvidence,
@@ -292,20 +292,6 @@ function resultItem(
   };
 }
 
-function responseDiagnostic(
-  url: URL,
-  response: Response,
-  text: string,
-): SearchDiagnostic {
-  return {
-    stage: "station_search",
-    url: url.href,
-    httpStatus: response.status,
-    contentType: response.headers.get("content-type"),
-    responseBytes: new TextEncoder().encode(text).byteLength,
-  };
-}
-
 export function createMoneyUdnSearchTool({
   request = fetch,
   random = Math.random,
@@ -315,19 +301,7 @@ export function createMoneyUdnSearchTool({
   userAgent = MONEY_UDN_USER_AGENT,
 }: MoneyUdnOptions = {}): SearchTool {
   // This source can follow UDN in the same run, so wait before its first request too.
-  const waitBetweenRequests = () => waitBeforeRequest(wait, random);
-  const sendRequest: typeof fetch = async (input, init) => {
-    await waitBetweenRequests();
-    return request(input, init);
-  };
-  const get = async (url: URL) => {
-    const response = await sendRequest(url, {
-      headers: { "User-Agent": userAgent },
-      signal: AbortSignal.timeout(20_000),
-      redirect: "manual",
-    });
-    return { response, text: await response.text() };
-  };
+  const sendRequest = pacedFetch(request, wait, random);
 
   return {
     target: { name: "經濟日報「站內搜尋」", url: MONEY_UDN_SEARCH_URL },
@@ -417,6 +391,7 @@ export function createMoneyUdnSearchTool({
         }
 
         const collectedUrls = new Set<string>();
+        const unresolvedArticleIssues = new Map<string, ArticleIssue>();
         for (const queryUrl of [boundedUrl, unrestrictedUrl]) {
           const hasDateFilter = queryUrl === boundedUrl;
           const items: SearchItem[] = [];
@@ -436,7 +411,12 @@ export function createMoneyUdnSearchTool({
             const url = new URL(queryUrl);
             if (page > 1) url.pathname += `/${page}`;
             try {
-              const { response, text } = await get(url);
+              const { response, text, diagnostic } = await readMediaPage(
+                sendRequest,
+                url,
+                userAgent,
+                "station_search",
+              );
               const parsed =
                 response.ok || response.status === 404
                   ? parseSearchPage(text, url)
@@ -447,7 +427,6 @@ export function createMoneyUdnSearchTool({
                 (!response.ok &&
                   (parsed.reportedTotal !== 0 || parsed.matchedElements > 0))
               ) {
-                const diagnostic = responseDiagnostic(url, response, text);
                 let currentRobots: string | undefined;
                 try {
                   currentRobots = await readRobots(
@@ -473,9 +452,9 @@ export function createMoneyUdnSearchTool({
                 pages.push({
                   page,
                   url: url.href,
-                  httpStatus: response.status,
-                  contentType: response.headers.get("content-type"),
-                  responseBytes: diagnostic.responseBytes ?? 0,
+                  httpStatus: diagnostic.httpStatus,
+                  contentType: diagnostic.contentType,
+                  responseBytes: diagnostic.responseBytes,
                   matchedElements: 0,
                   overlap: 0,
                 });
@@ -508,7 +487,6 @@ export function createMoneyUdnSearchTool({
                 break;
               }
 
-              const diagnostic = responseDiagnostic(url, response, text);
               progress?.(
                 `關鍵字 ${index + 1}/${keywords.length}「${keyword}」，第 ${page} 頁讀到 ${parsed.articles.length} 筆。`,
               );
@@ -521,9 +499,9 @@ export function createMoneyUdnSearchTool({
               pages.push({
                 page,
                 url: url.href,
-                httpStatus: response.status,
-                contentType: response.headers.get("content-type"),
-                responseBytes: diagnostic.responseBytes ?? 0,
+                httpStatus: diagnostic.httpStatus,
+                contentType: diagnostic.contentType,
+                responseBytes: diagnostic.responseBytes,
                 matchedElements: parsed.matchedElements,
                 ...(parsed.reportedTotal !== null && {
                   reportedTotal: parsed.reportedTotal,
@@ -551,7 +529,7 @@ export function createMoneyUdnSearchTool({
                 if (seenUrls.has(key)) continue;
                 seenUrls.add(key);
                 if (!article.title || !article.date) {
-                  articleIssues.push({
+                  const issue = {
                     missingDateIdentity: article.date ? undefined : key,
                     followUp: makeFollowUp(
                       keyword,
@@ -573,9 +551,12 @@ export function createMoneyUdnSearchTool({
                         },
                       },
                     ),
-                  });
+                  };
+                  articleIssues.push(issue);
+                  unresolvedArticleIssues.set(key, issue);
                   continue;
                 }
+                unresolvedArticleIssues.delete(key);
                 if (
                   article.date >= window.start &&
                   article.date <= window.end &&
@@ -684,7 +665,7 @@ export function createMoneyUdnSearchTool({
           }
 
           const coverageReason = reason;
-          reason ??= articleIssues.length
+          reason ??= unresolvedArticleIssues.size
             ? "部分文章的搜尋列表缺少刊登日期或標題。"
             : undefined;
           const retryWithoutDates =
@@ -717,6 +698,7 @@ export function createMoneyUdnSearchTool({
           };
           if (reason && !retryWithoutDates) {
             const stationUnavailable =
+              hasDateFilter &&
               pages.length === 1 &&
               ["http_error", "request_failed", "robots_disallowed"].includes(
                 stopReason,
@@ -725,7 +707,7 @@ export function createMoneyUdnSearchTool({
               keyword,
               topicIds,
               reason,
-              articleIssues,
+              articleIssues: [...unresolvedArticleIssues.values()],
               coverageIssue:
                 coverageReason && !stationUnavailable
                   ? makeFollowUp(keyword, coverageReason, { diagnostic })

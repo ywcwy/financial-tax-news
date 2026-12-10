@@ -1,0 +1,35 @@
+import type { SearchDiagnostic } from "../../search.ts";
+import { waitBeforeRequest } from "../request-delay.ts";
+
+export function pacedFetch(
+  request: typeof fetch,
+  wait?: (milliseconds: number) => Promise<void>,
+  random?: () => number,
+): typeof fetch {
+  return async (input, init) => {
+    await waitBeforeRequest(wait, random);
+    return request(input, init);
+  };
+}
+
+export async function readMediaPage(
+  request: typeof fetch,
+  url: URL,
+  userAgent: string,
+  stage: "station_search" | "article_fetch",
+) {
+  const response = await request(url, {
+    headers: { "User-Agent": userAgent },
+    signal: AbortSignal.timeout(20_000),
+    redirect: "manual",
+  });
+  const text = await response.text();
+  const diagnostic = {
+    stage,
+    url: url.href,
+    httpStatus: response.status,
+    contentType: response.headers.get("content-type"),
+    responseBytes: new TextEncoder().encode(text).byteLength,
+  } satisfies SearchDiagnostic;
+  return { response, text, diagnostic };
+}

@@ -62,7 +62,10 @@ test("checks the article scope's robots rules before querying the provider", asy
     wait: async () => {},
     verifier: verifier(async (input) => {
       assert.equal(String(input), "https://news.example/robots.txt");
-      return new Response("User-agent: *\nAllow: /\nDisallow: /stories/\n");
+      return new Response(
+        "User-agent: tax-radar\nUser-agent: very-long-unrelated-agent\nAllow: /\n\n" +
+          "User-agent: tax-radar-test\nAllow: /\nDisallow: /stories/\nAllow: /stories/$\n",
+      );
     }),
     siteSearch: {
       async search() {
@@ -90,7 +93,7 @@ test("paces each request, deduplicates article identities, and checks original d
       events.push(url.pathname);
       if (url.pathname === "/robots.txt") {
         return new Response(
-          "User-agent: *\nDisallow: /\nAllow: /stories/open/\n",
+          "User-agent: *\nDisallow: /\nAllow: /stories/open/\nDisallow: /stories/open/100?blocked=1\n",
         );
       }
       if (url.pathname.endsWith("/100")) return new Response("2026-12-02");
@@ -102,6 +105,10 @@ test("paces each request, deduplicates article identities, and checks original d
       async search(query) {
         events.push(query);
         return [
+          {
+            url: "https://news.example/stories/open/100?blocked=1",
+            title: "禁止的網址變體",
+          },
           {
             url: "http://NEWS.example/stories/open/100#fragment",
             title: "搜尋標題",
@@ -233,5 +240,10 @@ test("keeps redirects and invalid original dates pending alongside a verified re
   assert.deepEqual([...result.verifiedIdentities], ["100"]);
   assert.equal(result.articles.length, 1);
   assert.equal(result.issues[0]?.diagnostic?.httpStatus, 302);
+  assert.deepEqual(result.issues[0]?.item, {
+    title: "搜尋標題",
+    url: "https://news.example/stories/200",
+    publicationDateText: "",
+  });
   assert.equal(result.issues[1]?.diagnostic?.rawDateText, "2026-12-99");
 });

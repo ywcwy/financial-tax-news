@@ -93,8 +93,6 @@ export function robotsAllowsInScope(
   userAgent: string,
 ): boolean {
   const rules = rulesForAgent(robotsText, userAgent);
-  if (allowsPath(rules, scope.pathname)) return true;
-
   const subtreeBlockLength = Math.max(
     0,
     ...rules
@@ -113,7 +111,12 @@ export function robotsAllowsInScope(
   return rules.some(({ allow, path }) => {
     if (!allow || path.length < subtreeBlockLength) return false;
     const prefix = path.split(/[*$]/, 1)[0]!;
-    if (path === `${prefix}$`) return prefix.startsWith(scope.pathname);
+    if (path === `${prefix}$`) {
+      return (
+        prefix.length > scope.pathname.length &&
+        prefix.startsWith(scope.pathname)
+      );
+    }
     return (
       prefix.startsWith(scope.pathname) || scope.pathname.startsWith(prefix)
     );

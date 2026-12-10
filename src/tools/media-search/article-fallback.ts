@@ -1,12 +1,8 @@
-import {
-  isDate,
-  type FollowUp,
-  type SearchDiagnostic,
-  type SearchWindow,
-} from "../../search.ts";
+import { isDate, type FollowUp, type SearchWindow } from "../../search.ts";
 import { waitBeforeRequest } from "../request-delay.ts";
 import { readRobots, robotsAllows, robotsAllowsInScope } from "../robots.ts";
 import type { SiteSearchTool } from "../site-search.ts";
+import { pacedFetch, readMediaPage } from "./media-request.ts";
 
 export interface ArticleVerifier {
   articleScope: URL;
@@ -95,11 +91,7 @@ export async function verifySiteSearchArticles({
     verifiedIdentities,
     issues,
   };
-  const pace = () => waitBeforeRequest(wait, random);
-  const sendRequest: typeof fetch = async (input, init) => {
-    await pace();
-    return request(input, init);
-  };
+  const sendRequest = pacedFetch(request, wait, random);
   const readRules = () =>
     readRobots(articleScope.origin, sendRequest, userAgent);
   const robotsUrl = new URL("/robots.txt", articleScope).href;
@@ -141,7 +133,7 @@ export async function verifySiteSearchArticles({
 
   let candidates: Awaited<ReturnType<SiteSearchTool["search"]>>;
   try {
-    await pace();
+    await waitBeforeRequest(wait, random);
     candidates = await siteSearch.search(query);
   } catch (error) {
     const errorMessage = errorText(error);
@@ -153,42 +145,40 @@ export async function verifySiteSearchArticles({
   }
 
   const seen = new Set<string>();
+  const blocked = new Map<string, VerificationIssue>();
   for (const candidate of candidates) {
     const url = candidateUrl(candidate.url, articleScope);
     if (!url) continue;
     const identity = verifier.identity(url);
     if (!identity || seen.has(identity)) continue;
-    seen.add(identity);
+    const item = {
+      title: candidate.title.trim() || null,
+      url: url.href,
+      publicationDateText: "",
+    };
     if (!robotsAllows(robots, url, userAgent)) {
-      issues.push({
-        detail: "robots.txt 不允許讀取 site: 命中的原文頁。",
-        item: {
-          title: candidate.title || null,
-          url: url.href,
-          publicationDateText: "",
-        },
-      });
+      if (!blocked.has(identity))
+        blocked.set(identity, {
+          detail: "robots.txt 不允許讀取 site: 命中的原文頁。",
+          item,
+        });
       continue;
     }
+    seen.add(identity);
+    blocked.delete(identity);
 
     try {
-      const response = await sendRequest(url, {
-        headers: { "User-Agent": userAgent },
-        signal: AbortSignal.timeout(20_000),
-        redirect: "manual",
-      });
-      const text = await response.text();
-      const diagnostic: SearchDiagnostic = {
-        stage: "article_fetch",
-        url: url.href,
-        httpStatus: response.status,
-        contentType: response.headers.get("content-type"),
-        responseBytes: new TextEncoder().encode(text).byteLength,
-      };
+      const { response, text, diagnostic } = await readMediaPage(
+        sendRequest,
+        url,
+        userAgent,
+        "article_fetch",
+      );
       if (!response.ok) {
         const detail = `讀取 site: 命中的原文回傳 HTTP ${response.status}。 ${await refreshRules(url)}`;
         issues.push({
           detail,
+          item,
           diagnostic: { ...diagnostic, errorMessage: detail },
         });
         continue;
@@ -196,12 +186,13 @@ export async function verifySiteSearchArticles({
       if (response.redirected || (response.url && response.url !== url.href)) {
         issues.push({
           detail: "原文回應網址與要求查證的網址不符。",
+          item,
           diagnostic,
         });
         continue;
       }
       const { title: originalTitle, date, rawDate } = verifier.parse(text);
-      const title = originalTitle.trim() || candidate.title.trim();
+      const title = originalTitle.trim() || item.title;
       const validDate = date !== null && isDate(date) ? date : null;
       if (!validDate || !title) {
         issues.push({
@@ -230,10 +221,12 @@ export async function verifySiteSearchArticles({
       const errorMessage = `讀取 site: 命中的原文失敗：${errorText(error)}；${await refreshRules(url)}`;
       issues.push({
         detail: errorMessage,
+        item,
         diagnostic: { stage: "article_fetch", url: url.href, errorMessage },
       });
     }
   }
+  issues.push(...blocked.values());
   if (!articles.length && !issues.length) {
     issues.push({ detail: "site: 查詢沒有可核實的時間窗內原文。" });
   }
