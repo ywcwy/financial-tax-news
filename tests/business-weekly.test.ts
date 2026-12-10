@@ -317,6 +317,45 @@ test("reports changed totals and the page limit while retaining verified results
   );
 });
 
+test("stops after a descending page crosses below the requested start date", async () => {
+  const requestedPages: string[] = [];
+  const evidence: SearchEvidence[] = [];
+  const source = createBusinessWeeklySource({
+    wait,
+    topics: [{ id: "tax", name: "稅務", keywords: ["資本利得"] }],
+    request: async (input, init) => {
+      if (new URL(String(input)).pathname === "/robots.txt") {
+        return new Response(allow);
+      }
+      const page = new URLSearchParams(String(init?.body)).get("page")!;
+      requestedPages.push(page);
+      const rows = (
+        page === "1"
+          ? ["2026.08.01", "2026.07.16"]
+          : ["2026.07.14", "2026.07.13"]
+      )
+        .map(
+          (date, index) =>
+            `<li><div class="article_item"><a href="/business/blog/${page}${index}"><span class="article_title">資本利得 ${date}</span></a><span class="article_info_date">${date}</span></div></li>`,
+        )
+        .join("");
+      return stationResponse(withTotal(rows, 308));
+    },
+  });
+  const result = await source
+    .createTool()
+    .search(window, (entry) => evidence.push(entry));
+  const search = evidence.flatMap((entry) =>
+    "requested" in entry || !entry.search ? [] : [entry.search],
+  )[0];
+
+  assert.equal(result.status, "complete");
+  assert.deepEqual(requestedPages, ["1", "2"]);
+  assert.equal(search?.diagnostic?.pagination?.stopReason, "before_window");
+  assert.equal(search?.diagnostic?.pagination?.dateOrderChanged, false);
+  assert.equal(evidence.flatMap(({ items }) => items).length, 2);
+});
+
 test("keeps valid rows from a response with a missing total and targets isolated keyword failures", async () => {
   const evidence: SearchEvidence[] = [];
   const queries: string[] = [];

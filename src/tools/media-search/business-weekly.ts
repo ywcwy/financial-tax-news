@@ -196,6 +196,8 @@ function createTool({
         let firstTotal: number | undefined;
         let reason: string | undefined;
         let stopReason = "end_of_listing";
+        let previousDate: string | undefined;
+        let dateOrderChanged = false;
 
         for (let page = 1; page <= maxPages; page++) {
           if (robots === null || !robotsAllows(robots, endpoint, userAgent)) {
@@ -240,6 +242,13 @@ function createTool({
             const { total, rows } = parseStationPage(text);
             if (total !== null) pageEvidence.reportedTotal = total;
             pageEvidence.matchedElements = rows.length;
+            const dates = rows.map(({ rawDate }) => normalizedDate(rawDate));
+            for (const date of dates) {
+              if (date && previousDate && date > previousDate) {
+                dateOrderChanged = true;
+              }
+              if (date) previousDate = date;
+            }
             const pageNumber =
               keywords.findIndex(
                 ({ keyword: candidate }) => candidate === keyword,
@@ -321,6 +330,19 @@ function createTool({
               throw new Error("站內搜尋結果與總筆數不一致。");
             }
             if (observedUrls.size === total) break;
+            const completePageDates =
+              dates.length === rows.length &&
+              dates.every((date) => date !== null);
+            const pageOldestDate = dates.at(-1);
+            if (
+              !dateOrderChanged &&
+              completePageDates &&
+              pageOldestDate &&
+              pageOldestDate < window.start
+            ) {
+              stopReason = "before_window";
+              break;
+            }
             if (observedUrls.size === previouslyObserved.size) {
               throw new Error(
                 rows.length
@@ -369,7 +391,7 @@ function createTool({
             (count, page) => count + page.matchedElements,
             0,
           ),
-          pagination: { pages, stopReason },
+          pagination: { pages, stopReason, dateOrderChanged },
           ...(reason && { errorMessage: reason }),
           ...(articleIssues.length && {
             missingItems: articleIssues.map(({ item }) => ({
