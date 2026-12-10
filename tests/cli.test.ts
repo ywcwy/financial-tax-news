@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -118,7 +118,6 @@ test("runs the media profile into an independent output with no government sourc
     [
       "udn-news",
       "money-udn-news",
-      "ctee-news",
       "businesstoday-news",
       "business-weekly-news",
     ],
@@ -129,11 +128,7 @@ test("runs the media profile into an independent output with no government sourc
   const configuredKeywords = [
     ...new Set(mediaSearchTopics.flatMap(({ keywords }) => keywords)),
   ];
-  for (const sourceId of [
-    "ctee-news",
-    "businesstoday-news",
-    "business-weekly-news",
-  ]) {
+  for (const sourceId of ["businesstoday-news", "business-weekly-news"]) {
     const searches = output.keywordSearches.filter(
       (search: { sourceId: string }) => search.sourceId === sourceId,
     );
@@ -150,6 +145,157 @@ test("runs the media profile into an independent output with no government sourc
   }
   assert.match(output.followUps[0].detail, /robots\.txt/);
 });
+
+for (const partial of [false, true]) {
+  test(`exports a ${partial ? "partial" : "complete"} four-source media run from offline fixtures`, (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "tax-radar-media-cli-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const preload = fileURLToPath(
+      new URL("./fixtures/media-cli.mjs", import.meta.url),
+    );
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--disable-warning=ExperimentalWarning",
+        "--import",
+        preload,
+        cli,
+        "--profile",
+        "media",
+        "--start",
+        "2026-12-01",
+        "--end",
+        "2026-12-09",
+        "--site-search-endpoint",
+        "https://search.example.test/lookup",
+      ],
+      {
+        cwd: directory,
+        encoding: "utf8",
+        env: { ...process.env, MEDIA_FIXTURE_PARTIAL: String(partial) },
+        timeout: 15_000,
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(
+      result.status,
+      partial ? 2 : 0,
+      result.stderr || result.stdout,
+    );
+    const outputDirectory = join(directory, "output", "media");
+    const output: ReturnType<typeof import("../src/report.ts").buildResults> =
+      JSON.parse(
+        readFileSync(join(outputDirectory, "search-results.json"), "utf8"),
+      );
+    const report = readFileSync(
+      join(outputDirectory, "search-report.md"),
+      "utf8",
+    );
+    const requests: string[] = JSON.parse(
+      readFileSync(join(directory, "requests.json"), "utf8"),
+    );
+    assert.equal(existsSync(join(directory, "output", "official")), false);
+    assert.equal(output.status, partial ? "partial" : "complete");
+    assert.deepEqual(output.announcements, []);
+    const sources = [
+      { id: "udn-news", name: "聯合新聞網", host: "udn.com" },
+      { id: "money-udn-news", name: "經濟日報", host: "money.udn.com" },
+      {
+        id: "businesstoday-news",
+        name: "今週刊",
+        host: "www.businesstoday.com.tw",
+      },
+      {
+        id: "business-weekly-news",
+        name: "商業周刊",
+        host: "www.businessweekly.com.tw",
+      },
+    ];
+    assert.deepEqual(
+      output.sources.map(({ id }) => id),
+      sources.map(({ id }) => id),
+    );
+    const keywords = [
+      ...new Set(mediaSearchTopics.flatMap(({ keywords }) => keywords)),
+    ];
+    assert.equal(keywords.length, 57);
+    for (const { id, name, host } of sources) {
+      const blocked = partial && id === "business-weekly-news";
+      const station = output.keywordSearches.filter(
+        (search) =>
+          search.sourceId === id &&
+          search.collectionMethod === "station_search",
+      );
+      assert.deepEqual(
+        station.map(({ keyword }) => keyword),
+        keywords,
+      );
+      assert.deepEqual(
+        output.completedKeywords
+          .filter(({ sourceId }) => sourceId === id)
+          .map(({ keyword }) => keyword),
+        blocked ? [] : keywords,
+      );
+      const items = output.items.filter(({ source }) => source.id === id);
+      assert.match(report, new RegExp(name));
+      if (blocked) {
+        assert.deepEqual(items, []);
+        continue;
+      }
+      assert.ok(items.length);
+      for (const item of items) {
+        assert.deepEqual(item.publisher, { kind: "media", name });
+        assert.equal(new URL(item.url).hostname, host);
+        assert.ok(item.title && item.dateBasis.raw && item.dateBasis.field);
+        const { dateBasis } = item;
+        const dateSource =
+          "sourceUrl" in dateBasis ? dateBasis.sourceUrl : dateBasis.listingUrl;
+        assert.equal(new URL(dateSource).hostname, host);
+        assert.ok(
+          item.publicationDate >= "2026-12-01" &&
+            item.publicationDate <= "2026-12-09",
+        );
+        assert.equal(item.keywordMatches?.length, 1);
+        const [match] = item.keywordMatches!;
+        if (match!.keyword === "信託") {
+          assert.deepEqual(match!.topicIds, [
+            "inheritance-gift-tax",
+            "high-asset-finance",
+          ]);
+        }
+      }
+      const hits = items.map(({ url, keywordMatches }) =>
+        [new URL(url).pathname, keywordMatches?.[0]?.keyword].join(" "),
+      );
+      assert.equal(new Set(hits).size, hits.length);
+      assert.ok(new Set(items.map(({ url }) => url)).size < items.length);
+      assert.ok(report.replaceAll("\\_", "_").includes(items[0]!.url));
+      assert.ok(report.includes(items[0]!.dateBasis.raw));
+    }
+    assert.deepEqual(
+      requests.filter((url) => url.startsWith("site:")),
+      partial ? ["site:udn.com 所得稅"] : [],
+    );
+    if (partial) {
+      const fallback = output.items.find(
+        ({ keywordMatches }) =>
+          keywordMatches?.[0]?.collectionMethod === "site_search",
+      );
+      assert.equal(fallback?.title, "補查原文");
+      assert.equal(fallback?.dateBasis.raw, "2026-12-08T08:00:00+08:00");
+      assert.ok(fallback && "sourceUrl" in fallback.dateBasis);
+      assert.equal(
+        fallback.dateBasis.sourceUrl,
+        "https://udn.com/news/story/7339/809",
+      );
+      assert.match(fallback?.keywordMatches?.[0]?.reason ?? "", /503/);
+      assert.match(report, /57 個關鍵字需要 site: 補查[\s\S]*等待使用者決定/);
+      assert.match(report, /HTTP 503/);
+    } else {
+      assert.deepEqual(output.followUps, []);
+    }
+  });
+}
 
 test("allows selecting Economic Daily alone from the media profile", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-money-cli-"));

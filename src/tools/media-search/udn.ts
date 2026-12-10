@@ -61,6 +61,7 @@ interface PendingKeyword {
   keyword: string;
   topicIds: string[];
   reason: string;
+  confirmedPaths?: Set<string>;
 }
 
 function canonicalArticleUrl(
@@ -72,7 +73,9 @@ function canonicalArticleUrl(
     const url = new URL(href, base);
     if (
       (url.protocol !== "http:" && url.protocol !== "https:") ||
-      url.hostname !== UDN_HOST
+      url.host !== UDN_HOST ||
+      url.username ||
+      url.password
     ) {
       return null;
     }
@@ -81,6 +84,10 @@ function canonicalArticleUrl(
   } catch {
     return null;
   }
+}
+
+function articlePath(url: URL): string {
+  return url.pathname.replace(/\/$/, "");
 }
 
 function publicationDate(value: string): { date: string | null; raw: string } {
@@ -121,8 +128,9 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
     visibleArticleUrls.add(candidate.href);
     const url = canonicalArticleUrl(anchor.attr("href"), pageUrl);
     if (!url) return;
-    if (seen.has(url)) return;
-    seen.add(url);
+    const path = articlePath(new URL(url));
+    if (seen.has(path)) return;
+    seen.add(path);
     let container = anchor.closest(
       "article, li, .story-list__text, .story-list",
     );
@@ -621,7 +629,7 @@ export function createUdnSearchTool({
                   keyword,
                   topicIds,
                   browserAttempted ? "browser_search" : "station_search",
-                  keyword,
+                  url.href,
                   url.href,
                 ),
               );
@@ -639,6 +647,9 @@ export function createUdnSearchTool({
                 keyword,
                 topicIds,
                 reason,
+                confirmedPaths: new Set(
+                  windowItems.map(({ url }) => articlePath(new URL(url))),
+                ),
               });
             }
             save(
@@ -798,7 +809,7 @@ export function createUdnSearchTool({
             request,
             identity: (url) =>
               /^\/news\/story\/\d+\/\d+\/?$/.test(url.pathname)
-                ? url.pathname.replace(/\/$/, "")
+                ? articlePath(url)
                 : null,
             parse: (html) => {
               const date = articleDate(html);
@@ -813,8 +824,12 @@ export function createUdnSearchTool({
         if (fallback.kind === "keyword") {
           const [entry] = pending;
           if (entry) {
-            const items = fallback.articles.map(
-              ({ title, url, date, rawDate }) =>
+            const items = fallback.articles
+              .filter(
+                ({ url }) =>
+                  !entry.confirmedPaths?.has(articlePath(new URL(url))),
+              )
+              .map(({ title, url, date, rawDate }) =>
                 evidenceItem(
                   { title, url, date, rawDate },
                   entry.keyword,
@@ -824,12 +839,12 @@ export function createUdnSearchTool({
                   url,
                   entry.reason,
                 ),
-            );
+              );
             save(
               keywordEvidence(
                 entry.keyword,
                 entry.topicIds,
-                "site_search",
+                fallback.attempted ? "site_search" : "not_run",
                 fallback.query,
                 items,
                 fallback.issues.map(({ detail, item, diagnostic }) =>

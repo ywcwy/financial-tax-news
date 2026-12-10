@@ -69,6 +69,7 @@ interface PendingKeyword {
   reason: string;
   articleIssues?: ArticleIssue[];
   coverageIssue?: FollowUp;
+  confirmedUrls?: Set<string>;
 }
 
 interface ArticleIssue {
@@ -85,7 +86,9 @@ function canonicalArticleUrl(
     const url = new URL(href, base);
     if (
       (url.protocol !== "http:" && url.protocol !== "https:") ||
-      url.hostname !== MONEY_UDN_HOST
+      url.host !== MONEY_UDN_HOST ||
+      url.username ||
+      url.password
     )
       return null;
     url.hash = "";
@@ -410,6 +413,11 @@ export function createMoneyUdnSearchTool({
             );
             const url = new URL(queryUrl);
             if (page > 1) url.pathname += `/${page}`;
+            if (!robotsAllows(robots, url, userAgent)) {
+              reason = "robots.txt 禁止讀取站內搜尋分頁。";
+              stopReason = "robots_disallowed";
+              break;
+            }
             try {
               const { response, text, diagnostic } = await readMediaPage(
                 sendRequest,
@@ -569,7 +577,7 @@ export function createMoneyUdnSearchTool({
                       keyword,
                       topicIds,
                       "station_search",
-                      keyword,
+                      queryUrl.href,
                       article.sourceUrl,
                     ),
                   );
@@ -708,6 +716,7 @@ export function createMoneyUdnSearchTool({
               topicIds,
               reason,
               articleIssues: [...unresolvedArticleIssues.values()],
+              confirmedUrls: collectedUrls,
               coverageIssue:
                 coverageReason && !stationUnavailable
                   ? makeFollowUp(keyword, coverageReason, { diagnostic })
@@ -780,22 +789,24 @@ export function createMoneyUdnSearchTool({
       const [entry] = pending;
       if (fallback.kind === "keyword" && entry) {
         const { keyword, topicIds, reason } = entry;
-        const items = fallback.articles.map((article) =>
-          resultItem(
-            { ...article, sourceUrl: article.url },
-            keyword,
-            topicIds,
-            "site_search",
-            fallback.query,
-            article.url,
-            reason,
-          ),
-        );
+        const items = fallback.articles
+          .filter(({ url }) => !entry.confirmedUrls?.has(articleKey(url)))
+          .map((article) =>
+            resultItem(
+              { ...article, sourceUrl: article.url },
+              keyword,
+              topicIds,
+              "site_search",
+              fallback.query,
+              article.url,
+              reason,
+            ),
+          );
         save(
           keywordEvidence(
             keyword,
             topicIds,
-            "site_search",
+            fallback.attempted ? "site_search" : "not_run",
             fallback.query,
             items,
             [

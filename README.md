@@ -21,7 +21,7 @@ CLI 預設搜尋目前設定中的所有來源。時間窗包含起訖兩日，�
 npm run search -- --start 2026-12-02 --end 2026-12-08
 ```
 
-媒體搜尋使用獨立設定，支援聯合新聞網、經濟日報、工商時報、今週刊與商業周刊。每次搜尋會逐來源查全部主題的唯一關鍵字。可用 `--source udn-news`、`--source money-udn-news`、`--source ctee-news`、`--source businesstoday-news` 或 `--source business-weekly-news` 選取單一媒體來源。
+媒體搜尋預設涵蓋聯合新聞網、經濟日報、今週刊與商業周刊。每次搜尋會逐來源查全部主題的 57 個唯一關鍵字。可用 `--source udn-news`、`--source money-udn-news`、`--source businesstoday-news` 或 `--source business-weekly-news` 指定來源。工商時報須以 `--source ctee-news` 明確選取。
 
 ```sh
 npm run search:media -- --start 2026-12-02 --end 2026-12-08
@@ -39,7 +39,7 @@ npx playwright install chromium
 
 若站內搜尋的 HTTP 403 回應明確指出工商時報已封鎖自動化存取，程式會重新讀取 `robots.txt`，停止工商時報站內請求及需回本站驗證原文的補查，並記錄待補查關鍵字。
 
-工商時報可透過 `--site-search-endpoint` 使用自備搜尋端點。端點須接受 HTTP GET 的 `q` 參數，並回傳含 `title` 和 `url` 的 JSON 陣列。程式只會送出 `site:www.ctee.com.tw {關鍵字}`，並到 robots 規則允許的原文頁確認刊登日期。只有一個關鍵字待補查時會自動查詢。多個關鍵字待補查時，可用可重複的 `--ctee-fallback-keyword` 選擇要補查的關鍵字。
+媒體搜尋可透過 `--site-search-endpoint` 使用自備搜尋端點。端點須接受 HTTP GET 的 `q` 參數，並回傳含 `title` 和 `url` 的 JSON 陣列。程式會對需要補查的關鍵字送出 `site:{完整允許 host} {關鍵字}`，並到 robots 規則允許的原文頁確認刊登日期。工商時報只有一個關鍵字待補查時會自動查詢。多個關鍵字待補查時，可用可重複的 `--ctee-fallback-keyword` 選擇要補查的關鍵字。
 
 ```sh
 npm run search:media -- --source ctee-news --start 2026-12-02 --end 2026-12-08 \

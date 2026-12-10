@@ -2,12 +2,14 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { defaultSearchProfile } from "./search-catalog.ts";
-import { defaultMediaSearchProfile } from "./media-search-catalog.ts";
+import {
+  createMediaSources,
+  defaultMediaSearchProfile,
+  defaultMediaSourceIds,
+} from "./media-search-catalog.ts";
 import { uniqueMediaKeywords } from "./media-search-settings.ts";
 import { openSearchRuns } from "./search-runs.ts";
 import { searchWindow } from "./search.ts";
-import { createCteeSource } from "./tools/media-search/ctee.ts";
-import { createBusinessTodaySource } from "./tools/media-search/businesstoday.ts";
 import { createEndpointSiteSearch } from "./tools/site-search.ts";
 
 const usage =
@@ -36,10 +38,13 @@ async function main(argv: string[]) {
         ? defaultMediaSearchProfile
         : null;
   if (!profile) throw new Error("搜尋設定須為 official 或 media。");
+  const availableSourceIds = profile.sources.map(({ id }) => id);
+  const defaultSourceIds =
+    profileName === "media" ? defaultMediaSourceIds : availableSourceIds;
   if (values.help) {
     const outputHint = `預設輸出到 output/${profileName}，只選部分來源時依來源 ID 建立子目錄。`;
     console.log(
-      `${usage}\n未指定來源時搜尋所選設定的全部來源。媒體與官方來源分開執行及輸出。可重複使用 --source。\n可用來源：${profile.sources.map(({ id }) => id).join("、")}。\n時區為 ${profile.timeZone}，含起訖日。結束碼：0 完成、2 部分完成、1 指令或輸出錯誤。`,
+      `${usage}\n媒體與官方來源分開執行及輸出。可重複使用 --source。\n預設來源：${defaultSourceIds.join("、")}。\n可用來源：${availableSourceIds.join("、")}。\n時區為 ${profile.timeZone}，含起訖日。結束碼：0 完成、2 部分完成、1 指令或輸出錯誤。`,
     );
     console.log(outputHint);
     if (profileName === "media") {
@@ -54,33 +59,26 @@ async function main(argv: string[]) {
     values.end ?? "",
     profile.timeZone,
   );
-  const requestedSources = new Set(values.source);
-  const selectedSourceIds = profile.sources
-    .map(({ id }) => id)
-    .filter((id) => !values.source || requestedSources.has(id));
-  if (values.source && selectedSourceIds.length !== requestedSources.size) {
-    throw new Error(
-      `來源須為 ${profile.sources.map(({ id }) => id).join(" 或 ")}。`,
-    );
+  const requestedSources = new Set(values.source ?? defaultSourceIds);
+  const selectedSourceIds = availableSourceIds.filter((id) =>
+    requestedSources.has(id),
+  );
+  if (selectedSourceIds.length !== requestedSources.size) {
+    throw new Error(`來源須為 ${availableSourceIds.join(" 或 ")}。`);
   }
   const endpoint = values["site-search-endpoint"];
   const fallbackSources = [
     {
       id: "ctee-news",
       option: "ctee-fallback-keyword",
-      createSource: createCteeSource,
     },
     {
       id: "businesstoday-news",
       option: "businesstoday-fallback-keyword",
-      createSource: createBusinessTodaySource,
     },
   ] as const;
-  const selectedFallbackSources = fallbackSources.filter(({ id }) =>
-    selectedSourceIds.includes(id),
-  );
-  if (endpoint !== undefined && !selectedFallbackSources.length) {
-    throw new Error("--site-search-endpoint 須搭配工商時報或今週刊來源。");
+  if (endpoint !== undefined && profileName !== "media") {
+    throw new Error("--site-search-endpoint 須搭配媒體搜尋設定。");
   }
   const configured = new Set(
     uniqueMediaKeywords().map(({ keyword }) => keyword),
@@ -97,17 +95,15 @@ async function main(argv: string[]) {
   }
   const siteSearch =
     endpoint === undefined ? undefined : createEndpointSiteSearch(endpoint);
-  const sources = profile.sources.map((source) => {
-    const fallback = selectedFallbackSources.find(({ id }) => id === source.id);
-    return siteSearch && fallback
-      ? fallback.createSource({
-          siteSearch,
-          fallbackKeywords: values[fallback.option],
-        })
-      : source;
-  });
+  const sources = siteSearch
+    ? createMediaSources(siteSearch, {
+        ctee: values["ctee-fallback-keyword"],
+        businessToday: values["businesstoday-fallback-keyword"],
+      })
+    : profile.sources;
   const sourceDirectory =
-    selectedSourceIds.length === profile.sources.length
+    selectedSourceIds.length === defaultSourceIds.length &&
+    defaultSourceIds.every((id) => requestedSources.has(id))
       ? ""
       : selectedSourceIds.join("+");
   const directory =
@@ -121,7 +117,7 @@ async function main(argv: string[]) {
   });
   try {
     const { completion } = runs.submit(window, {
-      sourceIds: values.source,
+      sourceIds: selectedSourceIds,
       exportDirectory: directory,
     });
     const results = await completion;

@@ -271,13 +271,16 @@ function sourceReport({ source, outcome }: CompletedSource): string[] {
       "",
       "### 媒體搜尋結果與查詢方式",
       "",
-      "| 標題 | 刊登日期 | 搜尋關鍵字 | 採集方式 | 實際查詢 | 補查原因 |",
-      "| :--- | :--- | :--- | :--- | :--- | :--- |",
+      "| 標題 | 原文網址 | 刊登日期 | 日期依據 | 搜尋關鍵字 | 主題 ID | 採集方式 | 實際查詢 | 補查原因 |",
+      "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     );
     for (const item of matchedItems) {
+      const { dateBasis } = item;
+      const dateSource =
+        "sourceUrl" in dateBasis ? dateBasis.sourceUrl : dateBasis.listingUrl;
       for (const match of item.keywordMatches ?? []) {
         lines.push(
-          `| ${markdown(item.title)} | ${item.publicationDate} | ${markdown(match.keyword)} | ${match.collectionMethod === "site_search" ? "site 搜尋" : match.collectionMethod === "browser_search" ? "瀏覽器續載" : "站內搜尋"} | ${markdown(match.query ?? match.keyword)} | ${markdown(match.reason ?? "—")} |`,
+          `| ${markdown(item.title)} | ${markdown(item.url)} | ${item.publicationDate} | ${markdown(dateBasis.field)}：${markdown(dateBasis.raw)}（${markdown(dateSource)}） | ${markdown(match.keyword)} | ${match.topicIds.map(markdown).join("、")} | ${match.collectionMethod === "site_search" ? "site 搜尋" : match.collectionMethod === "browser_search" ? "瀏覽器續載" : "站內搜尋"} | ${markdown(match.query ?? match.keyword)} | ${markdown(match.reason ?? "—")} |`,
         );
       }
     }
