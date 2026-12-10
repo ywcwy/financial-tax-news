@@ -77,7 +77,10 @@ test("searches each keyword across live-shaped pages and preserves inclusive dat
     "信託/2",
     "遺產稅/1",
   ]);
-  assert.equal(result.outcome.status, "complete");
+  assert.deepEqual(result.outcome, {
+    status: "complete",
+    stopReason: "before_window",
+  });
   assert.deepEqual(result.followUps, []);
   const firstKeywordHits = result.items.filter(
     ({ keywordMatches }) => keywordMatches?.[0]?.keyword === "所得稅",
@@ -220,5 +223,128 @@ test("defers bulk fallback when robots blocks the station search", async () => {
     result.followUps.some(({ detail }) =>
       /3 個關鍵字.*須由使用者決定/.test(detail),
     ),
+  );
+});
+
+test("attempts targeted fallback for isolated keyword failures after station search succeeds for another", async () => {
+  const queries: string[] = [];
+  const result = await search({
+    request: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/robots.txt") return new Response("User-agent: *");
+      if (url.searchParams.get("keywords") === "所得稅")
+        return new Response(fixture("empty"));
+      return new Response("Forbidden", { status: 403 });
+    },
+    siteSearch: {
+      async search(query) {
+        queries.push(query);
+        return [];
+      },
+    },
+  });
+  assert.equal(result.outcome.status, "partial");
+  assert.deepEqual(queries, [
+    "site:www.businesstoday.com.tw 信託",
+    "site:www.businesstoday.com.tw 遺產稅",
+  ]);
+});
+
+test("rechecks a failed robots preflight before starting station searches", async () => {
+  let robotsReads = 0;
+  const result = await search({
+    request: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/robots.txt") {
+        return ++robotsReads === 1
+          ? new Response("Unavailable", { status: 503 })
+          : new Response("User-agent: *");
+      }
+      return new Response(fixture("empty"));
+    },
+  });
+  assert.equal(robotsReads, 2);
+  assert.equal(result.outcome.status, "complete");
+  assert.equal(result.searches.length, 3);
+});
+
+test("retains confirmed results and marks coverage partial when the station page limit is reached", async () => {
+  const result = await search({
+    topics: [{ ...topics[0]!, keywords: ["所得稅"] }],
+    request: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/robots.txt") return new Response("User-agent: *");
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const articles = Array.from({ length: 10 }, (_, row) => {
+        const id = 202612070000 + page * 10 + row;
+        return `<div class="searchitem__item">
+          <a class="searchitem__title-link" href="/article/category/183013/post/${id}/">文章 ${id}</a>
+          <p class="searchitem__date">日期：2026-12-07</p>
+        </div>`;
+      }).join("");
+      url.searchParams.set("page", String(page + 1));
+      return new Response(`
+        <input name="sortBy" value="latest" checked>
+        <span class="searchinfo__info-total">210</span>
+        <div class="searchresultbox">
+          ${articles}
+          <ul class="columnist-pagination">
+            <li class="active">${page}</li>
+            <li><a href="${url.href}">${page + 1}</a></li>
+          </ul>
+        </div>
+      `);
+    },
+  });
+  assert.equal(result.outcome.status, "partial");
+  assert.equal(result.items.length, 200);
+  assert.equal(result.searches[0]?.diagnostic?.pagination?.pages.length, 20);
+  assert.ok(result.followUps.some(({ detail }) => /20 頁上限/.test(detail)));
+});
+
+test("uses a verified original date when fallback contradicts the listing date", async () => {
+  const articleUrl = `${origin}/article/category/183013/post/202612010007/`;
+  const unresolvedUrl = `${origin}/article/unrecognized-article`;
+  const result = await search({
+    topics: [{ ...topics[0]!, keywords: ["所得稅"] }],
+    request: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/robots.txt") return new Response("User-agent: *");
+      if (url.href === articleUrl) {
+        return new Response(
+          fixture("article").replace(
+            "2026-12-10T17:02:00",
+            "2026-12-08T17:02:00",
+          ),
+        );
+      }
+      if (url.searchParams.has("page")) {
+        return new Response(secondPage.replaceAll("1515", "20"));
+      }
+      return new Response(
+        firstPage
+          .replaceAll("1515", "20")
+          .replace(
+            `${origin}/article/category/183022/post/202612030006/`,
+            unresolvedUrl,
+          ),
+      );
+    },
+    siteSearch: {
+      async search() {
+        return [{ title: "搜尋線索", url: articleUrl }];
+      },
+    },
+  });
+
+  assert.equal(result.outcome.status, "partial");
+  assert.ok(!result.items.some(({ url }) => url === articleUrl));
+  assert.ok(
+    result.items.some(
+      ({ publicationDate }) => publicationDate === "2026-12-02",
+    ),
+  );
+  assert.ok(
+    result.followUps.some(({ item }) => item?.url?.startsWith(unresolvedUrl)),
   );
 });

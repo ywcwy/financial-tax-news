@@ -1,11 +1,9 @@
-import { load } from "cheerio";
 import {
   mediaSearchTopics,
   uniqueMediaKeywords,
   type MediaSearchTopic,
 } from "../../media-search-settings.ts";
 import {
-  isDate,
   type FollowUp,
   type SearchDiagnostic,
   type SearchItem,
@@ -15,16 +13,22 @@ import { readRobots, robotsAllows } from "../robots.ts";
 import type { SearchEvidence, SourceDefinition } from "../search-tool.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import { verifySiteSearchArticles } from "./article-fallback.ts";
-import { mediaErrorText, pacedFetch, readMediaPage } from "./media-request.ts";
+import { mediaErrorText, pacedFetch } from "./media-request.ts";
 
-const origin = "https://www.businesstoday.com.tw";
-const searchRoot = new URL("/group_search/article", origin);
-const articleScope = new URL("/article/", origin);
-const robotsUrl = new URL("/robots.txt", origin).href;
-const userAgent = "financial-tax-news/1.0";
-const pageSize = 10;
+import {
+  articleIdentity,
+  articleScope,
+  origin,
+  pageSize,
+  readOriginal,
+  readSearchPage,
+  robotsUrl,
+  searchRoot,
+  searchUrl,
+  userAgent,
+} from "./businesstoday-station.ts";
+
 const maxPages = 20;
-const rowSelector = ".searchresultbox .searchitem__item";
 
 interface BusinessTodayOptions {
   request?: typeof fetch;
@@ -40,80 +44,6 @@ type KeywordSearch = NonNullable<
   Extract<SearchEvidence, { search?: unknown }>["search"]
 >;
 
-function articleIdentity(url: URL): string | null {
-  const match = url.pathname.match(
-    /^\/article\/category\/\d+\/post\/(\d+)\/?$/,
-  );
-  return url.origin === origin && !url.username && !url.password && match
-    ? match[1]!
-    : null;
-}
-
-function readListing(html: string, url: URL, page: number) {
-  const $ = load(html);
-  const totalText = $(".searchinfo__info-total").text().trim();
-  const total = /^\d+(?:,\d{3})*$/.test(totalText)
-    ? Number(totalText.replaceAll(",", ""))
-    : NaN;
-  const pagination = $(".searchresultbox .columnist-pagination");
-  const returnedPage = Number(pagination.find("li.active").text().trim());
-  const hasNext = pagination
-    .find("a[href]")
-    .toArray()
-    .some((link) => {
-      const next = URL.parse($(link).attr("href")!, url);
-      return (
-        $(link).text().trim() === String(page + 1) &&
-        next?.origin === origin &&
-        next.pathname === searchRoot.pathname &&
-        next.searchParams.get("keywords") ===
-          url.searchParams.get("keywords") &&
-        next.searchParams.get("sortBy") === "latest" &&
-        next.searchParams.get("page") === String(page + 1)
-      );
-    });
-  const rows = $(rowSelector)
-    .map((_, row) => {
-      const link = $(row).find(".searchitem__title-link").first();
-      const href = link.attr("href");
-      const article = href?.trim() ? URL.parse(href, url) : null;
-      const identity = article ? articleIdentity(article) : null;
-      const raw = $(row).find(".searchitem__date").first().text().trim();
-      const date = raw.match(/^日期[：:]\s*(\d{4}-\d{2}-\d{2})$/)?.[1] ?? "";
-      return {
-        identity,
-        articleUrl:
-          identity && article
-            ? new URL(article.pathname.replace(/\/?$/, "/"), origin).href
-            : null,
-        foreign: Boolean(article && article.hostname !== searchRoot.hostname),
-        title: link.text().replace(/\s+/g, " ").trim(),
-        raw,
-        date: isDate(date) ? date : null,
-      };
-    })
-    .get();
-  return {
-    rows,
-    total,
-    returnedPage,
-    hasNext,
-    empty: $(".searchresultwrap .not-find").length > 0,
-    latest: $('input[name="sortBy"][value="latest"][checked]').length === 1,
-  };
-}
-
-function readOriginal(html: string) {
-  const $ = load(html);
-  const rawDate =
-    $('meta[property="article:published_time"]').attr("content")?.trim() ?? "";
-  const date = rawDate.match(/^(\d{4}-\d{2}-\d{2})(?=$|T)/)?.[1] ?? "";
-  const title =
-    $('meta[property="og:title"]').attr("content")?.trim() ||
-    $("h1").first().text().trim();
-  return { title, date: isDate(date) ? date : null, rawDate };
-}
-
 function followUp(
   keyword: string,
   detail: string,
@@ -124,19 +54,6 @@ function followUp(
     detail: `搜尋關鍵字「${keyword}」：${detail}`,
     diagnostic,
   };
-}
-
-function searchUrl(keyword: string) {
-  const url = new URL(searchRoot);
-  url.search = new URLSearchParams({
-    keywords: keyword,
-    sortBy: "latest",
-    count: String(pageSize),
-    yearStart: "",
-    yearEnd: "",
-    siteTo: "1",
-  }).toString();
-  return url;
 }
 
 function resultItem(
@@ -215,51 +132,34 @@ async function searchKeyword(
     search.collectionMethod = "station_search";
     diagnostic = { stage: "station_search", url: url.href };
     try {
-      const result = await readMediaPage(
-        request,
-        url,
-        userAgent,
-        "station_search",
-      );
-      diagnostic = {
-        ...result.diagnostic,
-        selector: rowSelector,
-        matchedElements: 0,
-      };
-      const { httpStatus, contentType, responseBytes } = result.diagnostic;
+      const result = await readSearchPage(request, url, page);
+      diagnostic = result.diagnostic;
+      const { httpStatus, contentType, responseBytes, matchedElements } =
+        result.diagnostic;
       const pageRecord = {
         page,
         url: url.href,
         httpStatus,
         contentType,
         responseBytes,
-        matchedElements: 0,
+        matchedElements,
         overlap: 0,
       };
       pages.push(pageRecord);
 
-      if (
-        !result.response.ok ||
-        result.response.redirected ||
-        (result.response.url && result.response.url !== url.href)
-      ) {
+      if (!result.listing) {
         coverageError = `站內搜尋回傳 HTTP ${httpStatus} 或非預期回應網址。`;
         stopReason = "http_error";
         break;
       }
 
-      const { rows, total, returnedPage, hasNext, empty, latest } = readListing(
-        result.text,
-        url,
-        page,
-      );
+      const { rows, total, returnedPage, hasNext, empty, latest } =
+        result.listing;
       const lastPage = Math.ceil(total / pageSize);
       const overlap = rows.filter(
         ({ identity }) => identity && seen.has(identity),
       ).length;
-      diagnostic.matchedElements = rows.length;
       Object.assign(pageRecord, {
-        matchedElements: rows.length,
         overlap,
         ...(Number.isSafeInteger(total) && {
           reportedTotal: total,
@@ -302,7 +202,7 @@ async function searchKeyword(
             page,
             item: {
               title: title || null,
-              url: articleUrl,
+              url: articleUrl ?? row.observedUrl,
               publicationDateText: raw.slice(0, 300),
             },
           });
@@ -317,14 +217,15 @@ async function searchKeyword(
         }
       }
 
-      const precedingTotal = pages[0]?.reportedTotal;
+      const initialTotal = pages[0]?.reportedTotal;
+      const expectsNextPage = page < lastPage;
       const expectedRows = Math.min(pageSize, total - (page - 1) * pageSize);
       if (
         !latest ||
-        total !== precedingTotal ||
+        total !== initialTotal ||
         expectedRows !== rows.length ||
         overlap === rows.length ||
-        page < lastPage !== hasNext
+        expectsNextPage !== hasNext
       ) {
         coverageError = "站內搜尋的排序、總筆數、跨頁結果或下一頁無法確認。";
         stopReason = "pagination_unverified";
@@ -360,7 +261,7 @@ async function searchKeyword(
     errorMessage: coverageError,
     pagination: { pages, stopReason, dateOrderChanged },
   };
-  return { items, search, confirmed, missing, coverageError };
+  return { items, search, missing, coverageError, stopReason };
 }
 
 export function createBusinessTodaySource({
@@ -380,7 +281,10 @@ export function createBusinessTodaySource({
       async search(window, record, progress) {
         const sendRequest = pacedFetch(request, wait, random);
         const keywords = uniqueMediaKeywords(topics);
-        const pending: Awaited<ReturnType<typeof searchKeyword>>[] = [];
+        const pending: Array<
+          Awaited<ReturnType<typeof searchKeyword>> & { followUps: FollowUp[] }
+        > = [];
+        let stoppedBeforeWindow = false;
         let robots: string | undefined;
         let robotsError: string | undefined;
         const refreshRules = async () => {
@@ -396,6 +300,7 @@ export function createBusinessTodaySource({
         if (keywords.length) {
           progress?.(`檢查 robots.txt，準備搜尋 ${keywords.length} 個關鍵字。`);
           await refreshRules();
+          if (robots === undefined) await refreshRules();
         }
 
         for (const [index, entry] of keywords.entries()) {
@@ -406,10 +311,11 @@ export function createBusinessTodaySource({
             () => robots,
             progress,
           );
-          if (result.search.reason) {
-            if (result.search.collectionMethod === "station_search")
-              await refreshRules();
-            pending.push(result);
+          if (
+            result.search.reason &&
+            result.search.collectionMethod === "station_search"
+          ) {
+            await refreshRules();
           }
           const followUps = result.coverageError
             ? [
@@ -433,20 +339,36 @@ export function createBusinessTodaySource({
               }),
             );
           }
-          record({ items: result.items, search: result.search, followUps });
+          stoppedBeforeWindow ||= result.stopReason === "before_window";
+          if (result.search.reason) pending.push({ ...result, followUps });
+          else
+            record({ items: result.items, search: result.search, followUps });
         }
 
         const approved = new Set(fallbackKeywords);
         let partial = pending.some(({ coverageError }) =>
           Boolean(coverageError),
         );
+        const needsBulkApproval =
+          pending.length > 1 &&
+          (pending.length === keywords.length ||
+            (robots !== undefined &&
+              !robotsAllows(robots, searchRoot, userAgent)));
         let deferred = 0;
-        for (const { search, missing, confirmed } of pending) {
+        for (const {
+          search,
+          items: stationItems,
+          followUps: stationIssues,
+          missing,
+        } of pending) {
           const { keyword, topicIds, reason } = search;
-          if (fallbackKeywords ? !approved.has(keyword) : pending.length > 1) {
+          if (fallbackKeywords ? !approved.has(keyword) : needsBulkApproval) {
             deferred++;
-            if (missing.size)
-              record({ items: [], followUps: [...missing.values()] });
+            record({
+              items: stationItems,
+              search,
+              followUps: [...stationIssues, ...missing.values()],
+            });
             continue;
           }
           const fallback = await verifySiteSearchArticles({
@@ -463,7 +385,15 @@ export function createBusinessTodaySource({
               parse: readOriginal,
             },
           });
-          if (fallback.kind !== "keyword") continue;
+          if (fallback.kind !== "keyword") {
+            record({
+              items: stationItems,
+              search,
+              followUps: [...stationIssues, ...missing.values()],
+            });
+            partial = true;
+            continue;
+          }
           const match = {
             keyword,
             topicIds,
@@ -471,11 +401,31 @@ export function createBusinessTodaySource({
             query: fallback.query,
             reason,
           };
+          const originalDates = new Map(
+            fallback.articles.map(({ url, date }) => [
+              articleIdentity(new URL(url)),
+              date,
+            ]),
+          );
+          const retained = stationItems.filter(({ url, publicationDate }) => {
+            const identity = articleIdentity(new URL(url))!;
+            return (
+              !fallback.verifiedIdentities.has(identity) ||
+              originalDates.get(identity) === publicationDate
+            );
+          });
+          const retainedIdentities = new Set(
+            retained.map(({ url }) => articleIdentity(new URL(url))),
+          );
           const items = fallback.articles
-            .filter(({ url }) => !confirmed.has(articleIdentity(new URL(url))!))
+            .filter(
+              ({ url }) =>
+                !retainedIdentities.has(articleIdentity(new URL(url))),
+            )
             .map(({ title, url, date, rawDate }) =>
               resultItem(match, title, url, date, rawDate, url),
             );
+          record({ items: retained, followUps: stationIssues, search });
           const followUps: FollowUp[] = fallback.issues.map(
             ({ detail, diagnostic, item }) => ({
               ...followUp(keyword, detail, diagnostic),
@@ -510,7 +460,12 @@ export function createBusinessTodaySource({
         }
         return partial
           ? { status: "partial", stopReason: "coverage_unverified" }
-          : { status: "complete", stopReason: "end_of_listing" };
+          : {
+              status: "complete",
+              stopReason: stoppedBeforeWindow
+                ? "before_window"
+                : "end_of_listing",
+            };
       },
     }),
   };
