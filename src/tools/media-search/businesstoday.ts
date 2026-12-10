@@ -13,7 +13,7 @@ import { readRobots, robotsAllows } from "../robots.ts";
 import type { SearchEvidence, SourceDefinition } from "../search-tool.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import { verifySiteSearchArticles } from "./article-fallback.ts";
-import { mediaErrorText, pacedFetch } from "./media-request.ts";
+import { mediaErrorMessage, pacedFetch } from "./media-request.ts";
 
 import {
   articleIdentity,
@@ -248,7 +248,7 @@ async function searchKeyword(
       if (page === maxPages)
         coverageError = `已達站內搜尋 ${maxPages} 頁上限。`;
     } catch (error) {
-      coverageError = `讀取站內搜尋失敗：${mediaErrorText(error)}`;
+      coverageError = `讀取站內搜尋失敗：${mediaErrorMessage(error)}`;
       stopReason = "read_failed";
       break;
     }
@@ -293,7 +293,7 @@ export function createBusinessTodaySource({
             robotsError = undefined;
           } catch (error) {
             robots = undefined;
-            robotsError = mediaErrorText(error);
+            robotsError = mediaErrorMessage(error);
           }
         };
 

@@ -87,7 +87,7 @@ test("runs the media profile into an independent output with no government sourc
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-media-cli-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const offlineFetch = `data:text/javascript,${encodeURIComponent(
-    'globalThis.fetch = async (input) => new URL(String(input)).pathname === "/robots.txt" ? new Response("User-agent: *\\nDisallow: /search/\\nDisallow: /group_search/\\n") : new Response("not requested", { status: 500 });',
+    'globalThis.fetch = async (input) => new URL(String(input)).pathname === "/robots.txt" ? new Response("User-agent: *\\nDisallow: /search/\\nDisallow: /group_search/\\nDisallow: /Search\\n") : new Response("not requested", { status: 500 });',
   )}`;
   const outputDirectory = join(directory, "output", "media");
   const result = spawnSync(
@@ -115,7 +115,13 @@ test("runs the media profile into an independent output with no government sourc
   );
   assert.deepEqual(
     output.sources.map(({ id }: { id: string }) => id),
-    ["udn-news", "money-udn-news", "ctee-news", "businesstoday-news"],
+    [
+      "udn-news",
+      "money-udn-news",
+      "ctee-news",
+      "businesstoday-news",
+      "business-weekly-news",
+    ],
   );
   assert.equal(output.items.length, 0);
   assert.equal(output.source, null);
@@ -123,7 +129,11 @@ test("runs the media profile into an independent output with no government sourc
   const configuredKeywords = [
     ...new Set(mediaSearchTopics.flatMap(({ keywords }) => keywords)),
   ];
-  for (const sourceId of ["ctee-news", "businesstoday-news"]) {
+  for (const sourceId of [
+    "ctee-news",
+    "businesstoday-news",
+    "business-weekly-news",
+  ]) {
     const searches = output.keywordSearches.filter(
       (search: { sourceId: string }) => search.sourceId === sourceId,
     );

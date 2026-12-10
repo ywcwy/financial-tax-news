@@ -2,6 +2,7 @@ import { createUdnSource } from "./tools/media-search/udn.ts";
 import { createMoneyUdnSource } from "./tools/media-search/money-udn.ts";
 import { createCteeSource } from "./tools/media-search/ctee.ts";
 import { createBusinessTodaySource } from "./tools/media-search/businesstoday.ts";
+import { createBusinessWeeklySource } from "./tools/media-search/business-weekly.ts";
 
 export const mediaSearchProfiles = [
   {
@@ -14,6 +15,7 @@ export const mediaSearchProfiles = [
       createMoneyUdnSource(),
       createCteeSource(),
       createBusinessTodaySource(),
+      createBusinessWeeklySource(),
     ],
   },
 ] as const;

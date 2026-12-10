@@ -2,12 +2,17 @@ import { isDate, type FollowUp, type SearchWindow } from "../../search.ts";
 import { waitBeforeRequest } from "../request-delay.ts";
 import { readRobots, robotsAllows, robotsAllowsInScope } from "../robots.ts";
 import type { SiteSearchTool } from "../site-search.ts";
-import { mediaErrorText, pacedFetch, readMediaPage } from "./media-request.ts";
+import {
+  mediaErrorMessage,
+  pacedFetch,
+  readMediaPage,
+} from "./media-request.ts";
 
 export interface ArticleVerifier {
   articleScope: URL;
   userAgent: string;
   request: typeof fetch;
+  timeoutMs?: number;
   identity(url: URL): string | null;
   parse(
     html: string,
@@ -30,6 +35,7 @@ type ArticleFallbackResult =
       kind: "keyword";
       query: string;
       attempted: boolean;
+      onlyOutsideWindow: boolean;
       articles: VerifiedArticle[];
       verifiedIdentities: ReadonlySet<string>;
       issues: VerificationIssue[];
@@ -77,7 +83,7 @@ export async function verifySiteSearchArticles({
   if (keyword === undefined) return { kind: "no_pending" };
   if (!verifier) return { kind: "verifier_missing" };
 
-  const { articleScope, userAgent, request } = verifier;
+  const { articleScope, userAgent, request, timeoutMs } = verifier;
   const query = `site:${articleScope.hostname} ${keyword}`;
   const articles: VerifiedArticle[] = [];
   const verifiedIdentities = new Set<string>();
@@ -86,20 +92,21 @@ export async function verifySiteSearchArticles({
     kind: "keyword" as const,
     query,
     attempted: false,
+    onlyOutsideWindow: false,
     articles,
     verifiedIdentities,
     issues,
   };
   const sendRequest = pacedFetch(request, wait, random);
   const readRules = () =>
-    readRobots(articleScope.origin, sendRequest, userAgent);
+    readRobots(articleScope.origin, sendRequest, userAgent, timeoutMs);
   const robotsUrl = new URL("/robots.txt", articleScope).href;
 
   let robots: string | undefined;
   try {
     robots = await readRules();
   } catch (error) {
-    const errorMessage = mediaErrorText(error);
+    const errorMessage = mediaErrorMessage(error);
     issues.push({
       detail: `補查前重新讀取 robots.txt 失敗：${errorMessage}`,
       diagnostic: { stage: "robots", url: robotsUrl, errorMessage },
@@ -127,7 +134,7 @@ export async function verifySiteSearchArticles({
       return "已重新讀取 robots.txt。";
     } catch (error) {
       robots = undefined;
-      return `重新讀取 robots.txt 失敗：${mediaErrorText(error)}`;
+      return `重新讀取 robots.txt 失敗：${mediaErrorMessage(error)}`;
     }
   };
 
@@ -137,7 +144,7 @@ export async function verifySiteSearchArticles({
     result.attempted = true;
     candidates = await siteSearch.search(query);
   } catch (error) {
-    const errorMessage = mediaErrorText(error);
+    const errorMessage = mediaErrorMessage(error);
     const sourceName =
       articleScope.hostname === "udn.com" ? "UDN" : articleScope.hostname;
     issues.push({
@@ -177,6 +184,8 @@ export async function verifySiteSearchArticles({
         url,
         userAgent,
         "article_fetch",
+        undefined,
+        timeoutMs,
       );
       if (!response.ok) {
         const detail = `讀取 site: 命中的原文回傳 HTTP ${response.status}。 ${await refreshRules(url)}`;
@@ -223,7 +232,7 @@ export async function verifySiteSearchArticles({
         articles.push({ title, url: url.href, date: validDate, rawDate });
       }
     } catch (error) {
-      const errorMessage = `讀取 site: 命中的原文失敗：${mediaErrorText(error)}；${await refreshRules(url)}`;
+      const errorMessage = `讀取 site: 命中的原文失敗：${mediaErrorMessage(error)}；${await refreshRules(url)}`;
       issues.push({
         detail: errorMessage,
         item,
@@ -233,6 +242,7 @@ export async function verifySiteSearchArticles({
   }
   issues.push(...blocked.values());
   if (!articles.length && !issues.length) {
+    result.onlyOutsideWindow = verifiedIdentities.size > 0;
     issues.push({ detail: "site: 查詢沒有可核實的時間窗內原文。" });
   }
   return result;

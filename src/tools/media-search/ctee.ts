@@ -14,7 +14,11 @@ import { readRobots, robotsAllows } from "../robots.ts";
 import type { SearchEvidence, SourceDefinition } from "../search-tool.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import { verifySiteSearchArticles } from "./article-fallback.ts";
-import { mediaErrorText, pacedFetch, readMediaPage } from "./media-request.ts";
+import {
+  mediaErrorMessage,
+  pacedFetch,
+  readMediaPage,
+} from "./media-request.ts";
 
 const origin = "https://www.ctee.com.tw";
 const articleScope = new URL("/news/", origin);
@@ -204,7 +208,7 @@ export function createCteeSource({
             rulesError = undefined;
           } catch (error) {
             robots = undefined;
-            rulesError = `無法讀取 robots.txt：${mediaErrorText(error)}`;
+            rulesError = `無法讀取 robots.txt：${mediaErrorMessage(error)}`;
           }
         };
 
@@ -320,7 +324,7 @@ export function createCteeSource({
                 reason = "無法確認站內搜尋結果清單或續載是否完成。";
               }
             } catch (error) {
-              reason = `讀取站內搜尋失敗：${mediaErrorText(error)}`;
+              reason = `讀取站內搜尋失敗：${mediaErrorMessage(error)}`;
             }
             await refreshRules();
             if (rulesError) reason += `重新檢查時${rulesError}`;

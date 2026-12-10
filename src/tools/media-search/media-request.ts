@@ -1,7 +1,7 @@
 import type { SearchDiagnostic } from "../../search.ts";
 import { waitBeforeRequest } from "../request-delay.ts";
 
-export function mediaErrorText(error: unknown): string {
+export function mediaErrorMessage(error: unknown): string {
   return (error instanceof Error ? error.message : String(error))
     .split("\n", 1)[0]!
     .slice(0, 300);
@@ -23,11 +23,14 @@ export async function readMediaPage(
   url: URL,
   userAgent: string,
   stage: "station_search" | "article_fetch",
+  form?: URLSearchParams,
+  timeoutMs = 20_000,
 ) {
   const response = await request(url, {
     headers: { "User-Agent": userAgent },
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs),
     redirect: "manual",
+    ...(form && { method: "POST", body: form }),
   });
   const text = await response.text();
   const diagnostic = {
