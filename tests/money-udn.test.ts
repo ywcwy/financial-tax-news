@@ -716,6 +716,63 @@ test("stops before bulk site searches when multiple Economic Daily queries fail"
   );
 });
 
+test("resolves only the matching missing date and keeps earlier pagination coverage pending", async (t) => {
+  const directory = mkdtempSync(
+    join(tmpdir(), "tax-radar-money-udn-coverage-"),
+  );
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const url = "https://money.udn.com/money/story/1/900";
+  const unverified = "https://money.udn.com/money/story/1/901";
+  const source = createMoneyUdnSource({
+    wait: async () => {},
+    topics: [{ id: "tax", name: "稅務", keywords: ["遺產稅"] }],
+    request: async (input) => {
+      const requestUrl = new URL(String(input));
+      if (requestUrl.pathname === "/robots.txt") {
+        return new Response("User-agent: *\nAllow: /\n");
+      }
+      if (requestUrl.pathname.startsWith("/search/result/")) {
+        if (requestUrl.pathname.endsWith("/2")) {
+          return new Response("unavailable", { status: 503 });
+        }
+        return new Response(
+          pageWithArticles(
+            [
+              { url: `${url}?from=station`, title: "已查證報導", date: "" },
+              { url: unverified, title: "待補查報導", date: "" },
+            ],
+            true,
+          ),
+        );
+      }
+      assert.equal(requestUrl.href, url);
+      return new Response(`
+        <meta property="article:published_time" content="2026-12-08T08:00:00+08:00">
+        <title>原文標題</title>
+      `);
+    },
+    siteSearch: {
+      async search() {
+        return [{ title: "線索標題", url: `${url}#article` }];
+      },
+    },
+  });
+  const runs = openSearchRuns(directory, { sources: [source] });
+  t.after(runs.close);
+
+  const result = await runs.submit(window).completion;
+
+  assert.equal(result.status, "partial");
+  assert.deepEqual(result.completedKeywords, []);
+  assert.deepEqual(
+    result.followUps.flatMap(({ item }) => item?.url ?? []),
+    [unverified],
+  );
+  assert.ok(result.followUps.some(({ detail }) => detail.includes("HTTP 503")));
+  assert.equal(result.items[0]?.title, "原文標題");
+  assert.equal(result.items[0]?.publicationDate, "2026-12-08");
+});
+
 test("continues pagination when results are not ordered by publication date", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-money-udn-order-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

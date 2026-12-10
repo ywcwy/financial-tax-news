@@ -14,6 +14,7 @@ import {
 } from "../../media-search-settings.ts";
 import { waitBeforeRequest } from "../request-delay.ts";
 import { readRobots, robotsAllows } from "../robots.ts";
+import { verifySiteSearchArticles } from "./article-fallback.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import type {
   SearchEvidence,
@@ -66,7 +67,13 @@ interface PendingKeyword {
   keyword: string;
   topicIds: string[];
   reason: string;
-  articleIssues?: FollowUp[];
+  articleIssues?: ArticleIssue[];
+  coverageIssue?: FollowUp;
+}
+
+interface ArticleIssue {
+  followUp: FollowUp;
+  missingDateIdentity?: string;
 }
 
 function canonicalArticleUrl(
@@ -90,7 +97,7 @@ function canonicalArticleUrl(
 
 function articleKey(url: string): string {
   const parsed = new URL(url);
-  return `${parsed.hostname}${parsed.pathname}`;
+  return `${parsed.hostname}${parsed.pathname.replace(/\/$/, "")}`;
 }
 
 function parsedDate(value: string): { date: string | null; raw: string } {
@@ -184,7 +191,7 @@ function hasDescendingPublicationDates(articles: Article[]): boolean {
   return true;
 }
 
-function articleDate(html: string): { date: string | null; raw: string } {
+function parseOriginalArticle(html: string) {
   const $ = load(html);
   const raw =
     $("meta[property='article:published_time']").attr("content") ??
@@ -193,18 +200,13 @@ function articleDate(html: string): { date: string | null; raw: string } {
     $("time[datetime]").attr("datetime") ??
     $("time[datetime]").first().text() ??
     "";
-  return parsedDate(raw);
-}
-
-function articleTitle(html: string): string {
-  const $ = load(html);
-  return (
-    $("meta[property='og:title']").attr("content") ??
-    $("h1").first().text() ??
-    $("title").first().text()
-  )
-    .replace(/\s+/g, " ")
-    .trim();
+  const title = [
+    $("meta[property='og:title']").attr("content"),
+    $("h1").first().text(),
+    $("title").first().text(),
+  ].find((candidate) => candidate?.trim());
+  const { date, raw: rawDate } = parsedDate(raw);
+  return { title: title?.replace(/\s+/g, " ").trim() ?? "", date, rawDate };
 }
 
 function keywordEvidence(
@@ -241,6 +243,20 @@ function makeFollowUp(
     detail: `搜尋關鍵字「${keyword}」：${detail}`,
     ...options,
   };
+}
+
+function pendingFollowUps(
+  entry: PendingKeyword,
+  verifiedIdentities?: ReadonlySet<string>,
+): FollowUp[] {
+  const unresolved = (entry.articleIssues ?? []).filter(
+    ({ missingDateIdentity }) =>
+      !missingDateIdentity || !verifiedIdentities?.has(missingDateIdentity),
+  );
+  return [
+    ...unresolved.map(({ followUp }) => followUp),
+    ...(entry.coverageIssue ? [entry.coverageIssue] : []),
+  ];
 }
 
 function resultItem(
@@ -404,7 +420,7 @@ export function createMoneyUdnSearchTool({
         for (const queryUrl of [boundedUrl, unrestrictedUrl]) {
           const hasDateFilter = queryUrl === boundedUrl;
           const items: SearchItem[] = [];
-          const articleIssues: FollowUp[] = [];
+          const articleIssues: ArticleIssue[] = [];
           const pages: NonNullable<SearchDiagnostic["pagination"]>["pages"] =
             [];
           const seenUrls = new Set<string>();
@@ -412,7 +428,6 @@ export function createMoneyUdnSearchTool({
           let stopReason = "end_of_listing";
           let previousPageOldestDate: string | null = null;
           let dateOrderChanged = false;
-          let pendingArticleDate = false;
 
           for (let page = 1; page <= MAX_SEARCH_PAGES; page++) {
             progress?.(
@@ -536,9 +551,9 @@ export function createMoneyUdnSearchTool({
                 if (seenUrls.has(key)) continue;
                 seenUrls.add(key);
                 if (!article.title || !article.date) {
-                  pendingArticleDate = true;
-                  articleIssues.push(
-                    makeFollowUp(
+                  articleIssues.push({
+                    missingDateIdentity: article.date ? undefined : key,
+                    followUp: makeFollowUp(
                       keyword,
                       `站內搜尋結果缺少${!article.date ? "刊登日期" : "標題"}。`,
                       {
@@ -558,7 +573,7 @@ export function createMoneyUdnSearchTool({
                         },
                       },
                     ),
-                  );
+                  });
                   continue;
                 }
                 if (
@@ -668,20 +683,13 @@ export function createMoneyUdnSearchTool({
             }
           }
 
-          if (pendingArticleDate && !reason) {
-            reason = "部分文章的搜尋列表缺少可解析日期。";
-          }
+          const coverageReason = reason;
+          reason ??= articleIssues.length
+            ? "部分文章的搜尋列表缺少刊登日期或標題。"
+            : undefined;
           const retryWithoutDates =
             stopReason === "date_filter_unverified" &&
             robotsAllows(robots, unrestrictedUrl, userAgent);
-          if (reason && !retryWithoutDates) {
-            pending.push({
-              keyword,
-              topicIds,
-              reason,
-              ...(articleIssues.length && { articleIssues }),
-            });
-          }
           const diagnostic: SearchDiagnostic = {
             stage: "station_search",
             url: queryUrl.href,
@@ -693,7 +701,7 @@ export function createMoneyUdnSearchTool({
             ),
             pagination: { pages, stopReason, dateOrderChanged },
             ...(articleIssues.length && {
-              missingItems: articleIssues.flatMap(({ item }) =>
+              missingItems: articleIssues.flatMap(({ followUp: { item } }) =>
                 item?.url
                   ? [
                       {
@@ -707,6 +715,23 @@ export function createMoneyUdnSearchTool({
             }),
             ...(reason && { errorMessage: reason }),
           };
+          if (reason && !retryWithoutDates) {
+            const stationUnavailable =
+              pages.length === 1 &&
+              ["http_error", "request_failed", "robots_disallowed"].includes(
+                stopReason,
+              );
+            pending.push({
+              keyword,
+              topicIds,
+              reason,
+              articleIssues,
+              coverageIssue:
+                coverageReason && !stationUnavailable
+                  ? makeFollowUp(keyword, coverageReason, { diagnostic })
+                  : undefined,
+            });
+          }
           save(
             keywordEvidence(
               keyword,
@@ -726,7 +751,7 @@ export function createMoneyUdnSearchTool({
           save({
             items: [],
             followUps: [
-              ...pending.flatMap((entry) => entry.articleIssues ?? []),
+              ...pending.flatMap((entry) => pendingFollowUps(entry)),
               makeFollowUp(
                 keyword,
                 `${failures.length} 個站內搜尋受阻，可能需要大量 site: 補查；已停止並等待使用者決定。`,
@@ -737,267 +762,69 @@ export function createMoneyUdnSearchTool({
         }
       }
 
-      if (pending.length > 1) {
+      if (pending.length === 1) {
+        progress?.(`準備補查關鍵字「${pending[0]!.keyword}」。`);
+      }
+      const fallback = await verifySiteSearchArticles({
+        keywords: pending.map(({ keyword }) => keyword),
+        window,
+        siteSearch,
+        wait,
+        random,
+        verifier: {
+          articleScope: new URL("/money/story/", MONEY_UDN_SEARCH_URL),
+          userAgent,
+          request,
+          identity: (url) =>
+            /^\/money\/story\/\d+\/\d+\/?$/.test(url.pathname)
+              ? articleKey(url.href)
+              : null,
+          parse: parseOriginalArticle,
+        },
+      });
+
+      if (fallback.kind === "batch_blocked") {
         save({
           items: [],
           followUps: [
-            ...pending.flatMap((entry) => entry.articleIssues ?? []),
+            ...pending.flatMap((entry) => pendingFollowUps(entry)),
             makeFollowUp(
               "全部關鍵字",
               `${pending.length} 個關鍵字需要 site: 補查；已停止並等待使用者決定，避免發出大量查詢。`,
             ),
           ],
         });
-        return { status: "partial", stopReason: "coverage_unverified" };
       }
-
-      for (const entry of pending) {
-        progress?.(`準備補查關鍵字「${entry.keyword}」。`);
-        const query = `site:${MONEY_UDN_HOST} ${entry.keyword}`;
-        try {
-          robots = await readRobots(
-            "https://money.udn.com",
-            sendRequest,
-            userAgent,
-          );
-        } catch (error) {
-          const errorMessage = (
-            error instanceof Error ? error.message : String(error)
-          ).slice(0, 300);
-          save({
-            items: [],
-            followUps: [
-              ...(entry.articleIssues ?? []),
-              makeFollowUp(
-                entry.keyword,
-                `補查前重新讀取 robots.txt 失敗：${errorMessage}`,
-                {
-                  diagnostic: {
-                    stage: "robots",
-                    url: "https://money.udn.com/robots.txt",
-                    errorMessage,
-                  },
-                },
+      const [entry] = pending;
+      if (fallback.kind === "keyword" && entry) {
+        const { keyword, topicIds, reason } = entry;
+        const items = fallback.articles.map((article) =>
+          resultItem(
+            { ...article, sourceUrl: article.url },
+            keyword,
+            topicIds,
+            "site_search",
+            fallback.query,
+            article.url,
+            reason,
+          ),
+        );
+        save(
+          keywordEvidence(
+            keyword,
+            topicIds,
+            "site_search",
+            fallback.query,
+            items,
+            [
+              ...fallback.issues.map(({ detail, ...options }) =>
+                makeFollowUp(keyword, detail, options),
               ),
+              ...pendingFollowUps(entry, fallback.verifiedIdentities),
             ],
-          });
-          continue;
-        }
-        if (!siteSearch) {
-          save(
-            keywordEvidence(
-              entry.keyword,
-              entry.topicIds,
-              "site_search",
-              query,
-              [],
-              [
-                ...(entry.articleIssues ?? []),
-                makeFollowUp(
-                  entry.keyword,
-                  `${entry.reason} 尚未設定網路搜尋供應者，無法執行「${query}」。`,
-                ),
-              ],
-              entry.reason,
-            ),
-          );
-          continue;
-        }
-        try {
-          await waitBetweenRequests();
-          const candidates = await siteSearch.search(query);
-          const items: SearchItem[] = [];
-          const followUps: FollowUp[] = [];
-          const candidateUrls = new Set<string>();
-          const verifiedUrls = new Set<string>();
-          for (const candidate of candidates) {
-            const url = canonicalArticleUrl(
-              candidate.url,
-              new URL(MONEY_UDN_SEARCH_URL),
-            );
-            if (!url || candidateUrls.has(articleKey(url))) continue;
-            candidateUrls.add(articleKey(url));
-            if (!robotsAllows(robots, new URL(url), userAgent)) {
-              followUps.push(
-                makeFollowUp(
-                  entry.keyword,
-                  "robots.txt 不允許讀取 site: 命中的原文頁。",
-                  {
-                    item: {
-                      title: candidate.title || null,
-                      url,
-                      publicationDateText: "",
-                    },
-                  },
-                ),
-              );
-              continue;
-            }
-            try {
-              const { response, text } = await get(new URL(url));
-              if (!response.ok) {
-                let detail = `讀取 site: 命中的原文回傳 HTTP ${response.status}。`;
-                try {
-                  robots = await readRobots(
-                    "https://money.udn.com",
-                    sendRequest,
-                    userAgent,
-                  );
-                  if (!robotsAllows(robots, new URL(url), userAgent)) {
-                    detail += " 重新讀取的 robots.txt 禁止該路徑。";
-                  }
-                } catch (error) {
-                  detail += ` 重新讀取 robots.txt 失敗：${errorText(error)}`;
-                }
-                followUps.push(
-                  makeFollowUp(entry.keyword, detail, {
-                    diagnostic: {
-                      ...responseDiagnostic(new URL(url), response, text),
-                      errorMessage: detail,
-                    },
-                  }),
-                );
-                continue;
-              }
-              const date = articleDate(text);
-              const title = articleTitle(text) || candidate.title.trim();
-              if (!date.date || !title) {
-                followUps.push(
-                  makeFollowUp(
-                    entry.keyword,
-                    !date.date
-                      ? "原文沒有可確認的刊登日期。"
-                      : "原文沒有可確認的標題。",
-                    {
-                      item: {
-                        title: title || null,
-                        url,
-                        publicationDateText: date.raw,
-                        rawDateText: date.raw,
-                      },
-                      diagnostic: {
-                        stage: "article_fetch",
-                        url,
-                        httpStatus: response.status,
-                        contentType: response.headers.get("content-type"),
-                        responseBytes: new TextEncoder().encode(text)
-                          .byteLength,
-                        parsedTitle: title || undefined,
-                        rawDateText: date.raw,
-                      },
-                    },
-                  ),
-                );
-                continue;
-              }
-              verifiedUrls.add(articleKey(url));
-              if (date.date >= window.start && date.date <= window.end) {
-                items.push(
-                  resultItem(
-                    {
-                      title,
-                      url,
-                      sourceUrl: url,
-                      date: date.date,
-                      rawDate: date.raw,
-                    },
-                    entry.keyword,
-                    entry.topicIds,
-                    "site_search",
-                    query,
-                    url,
-                    entry.reason,
-                  ),
-                );
-              }
-            } catch (error) {
-              let robotsDetail = "已重新讀取 robots.txt。";
-              try {
-                robots = await readRobots(
-                  "https://money.udn.com",
-                  sendRequest,
-                  userAgent,
-                );
-                if (!robotsAllows(robots, new URL(url), userAgent)) {
-                  robotsDetail = "重新讀取的 robots.txt 禁止該路徑。";
-                }
-              } catch (robotsError) {
-                robotsDetail = `重新讀取 robots.txt 失敗：${errorText(robotsError)}`;
-              }
-              followUps.push(
-                makeFollowUp(
-                  entry.keyword,
-                  `讀取 site: 命中的原文失敗：${errorText(error)}；${robotsDetail}`,
-                  {
-                    diagnostic: {
-                      stage: "article_fetch",
-                      url,
-                      errorMessage: robotsDetail,
-                    },
-                  },
-                ),
-              );
-            }
-          }
-          followUps.push(
-            ...(entry.articleIssues ?? []).filter(({ item }) =>
-              item?.url ? !verifiedUrls.has(articleKey(item.url)) : true,
-            ),
-          );
-          if (!items.length && !followUps.length)
-            followUps.push(
-              makeFollowUp(
-                entry.keyword,
-                "site: 查詢沒有可核實的時間窗內原文。",
-              ),
-            );
-          save(
-            keywordEvidence(
-              entry.keyword,
-              entry.topicIds,
-              "site_search",
-              query,
-              items,
-              followUps,
-              entry.reason,
-            ),
-          );
-        } catch (error) {
-          const errorMessage = errorText(error);
-          let robotsError: string | undefined;
-          try {
-            robots = await readRobots(
-              "https://money.udn.com",
-              sendRequest,
-              userAgent,
-            );
-          } catch (refreshError) {
-            robotsError = errorText(refreshError);
-          }
-          save(
-            keywordEvidence(
-              entry.keyword,
-              entry.topicIds,
-              "site_search",
-              query,
-              [],
-              [
-                ...(entry.articleIssues ?? []),
-                makeFollowUp(
-                  entry.keyword,
-                  `site: 補查失敗：${errorMessage ?? "未知錯誤"}${robotsError ? `；重新讀取 robots.txt 失敗：${robotsError}` : "；已重新讀取 robots.txt。"}`,
-                  {
-                    diagnostic: {
-                      stage: "site_search",
-                      errorMessage: errorMessage ?? robotsError,
-                    },
-                  },
-                ),
-              ],
-              entry.reason,
-            ),
-          );
-        }
+            reason,
+          ),
+        );
       }
 
       const hasFollowUps = evidence.some(

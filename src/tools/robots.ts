@@ -17,11 +17,7 @@ function rulePattern(path: string): RegExp {
   return new RegExp(`^${escaped}${anchored ? "$" : ".*"}`);
 }
 
-export function robotsAllows(
-  robotsText: string,
-  target: URL,
-  userAgent: string,
-): boolean {
+function rulesForAgent(robotsText: string, userAgent: string): RobotsRule[] {
   const groups: RobotsGroup[] = [];
   let group: RobotsGroup | undefined;
   let hasRules = false;
@@ -46,31 +42,31 @@ export function robotsAllows(
   }
 
   const normalizedAgent = userAgent.toLowerCase();
+  const matchesAgent = (agent: string) =>
+    agent !== "*" && normalizedAgent.includes(agent);
   const specificGroups = groups.filter((candidate) =>
-    candidate.agents.some(
-      (agent) => agent !== "*" && normalizedAgent.includes(agent),
-    ),
+    candidate.agents.some(matchesAgent),
   );
   const matchingLength = specificGroups.reduce(
     (length, candidate) =>
       Math.max(
         length,
-        ...candidate.agents
-          .filter((agent) => agent !== "*")
-          .map((agent) => agent.length),
+        ...candidate.agents.filter(matchesAgent).map((agent) => agent.length),
       ),
     0,
   );
   const selectedGroups = matchingLength
     ? specificGroups.filter((candidate) =>
         candidate.agents.some(
-          (agent) => agent !== "*" && agent.length === matchingLength,
+          (agent) => matchesAgent(agent) && agent.length === matchingLength,
         ),
       )
     : groups.filter((candidate) => candidate.agents.includes("*"));
-  const targetPath = `${target.pathname}${target.search}`;
-  const matches = selectedGroups
-    .flatMap(({ rules }) => rules)
+  return selectedGroups.flatMap(({ rules }) => rules);
+}
+
+function allowsPath(rules: RobotsRule[], targetPath: string): boolean {
+  const matches = rules
     .filter(({ path }) => rulePattern(path).test(targetPath))
     .sort(
       (left, right) =>
@@ -78,6 +74,50 @@ export function robotsAllows(
         Number(right.allow) - Number(left.allow),
     );
   return matches[0]?.allow ?? true;
+}
+
+export function robotsAllows(
+  robotsText: string,
+  target: URL,
+  userAgent: string,
+): boolean {
+  return allowsPath(
+    rulesForAgent(robotsText, userAgent),
+    `${target.pathname}${target.search}`,
+  );
+}
+
+export function robotsAllowsInScope(
+  robotsText: string,
+  scope: URL,
+  userAgent: string,
+): boolean {
+  const rules = rulesForAgent(robotsText, userAgent);
+  if (allowsPath(rules, scope.pathname)) return true;
+
+  const subtreeBlockLength = Math.max(
+    0,
+    ...rules
+      .filter(
+        ({ allow, path }) =>
+          !allow &&
+          !path.endsWith("$") &&
+          rulePattern(path).test(scope.pathname),
+      )
+      .map(({ path }) => path.length),
+  );
+  if (!subtreeBlockLength) return true;
+
+  // An Allow rule may cover individual articles under a disallowed directory.
+  // The complete rule set is checked again once the candidate URL is known.
+  return rules.some(({ allow, path }) => {
+    if (!allow || path.length < subtreeBlockLength) return false;
+    const prefix = path.split(/[*$]/, 1)[0]!;
+    if (path === `${prefix}$`) return prefix.startsWith(scope.pathname);
+    return (
+      prefix.startsWith(scope.pathname) || scope.pathname.startsWith(prefix)
+    );
+  });
 }
 
 export async function readRobots(
