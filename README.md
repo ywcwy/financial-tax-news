@@ -21,7 +21,7 @@ CLI 預設搜尋目前設定中的所有來源。時間窗包含起訖兩日，�
 npm run search -- --start 2026-12-02 --end 2026-12-08
 ```
 
-媒體搜尋使用獨立設定，支援聯合新聞網、經濟日報和工商時報。每次搜尋會逐來源查全部主題的唯一關鍵字。可用 `--source udn-news`、`--source money-udn-news` 或 `--source ctee-news` 選取單一媒體來源。
+媒體搜尋使用獨立設定，支援聯合新聞網、經濟日報、工商時報和今週刊。每次搜尋會逐來源查全部主題的唯一關鍵字。可用 `--source udn-news`、`--source money-udn-news`、`--source ctee-news` 或 `--source businesstoday-news` 選取單一媒體來源。
 
 ```sh
 npm run search:media -- --start 2026-12-02 --end 2026-12-08
@@ -45,6 +45,8 @@ npx playwright install chromium
 npm run search:media -- --source ctee-news --start 2026-12-02 --end 2026-12-08 \
   --site-search-endpoint https://search.example.test/lookup --ctee-fallback-keyword 所得稅
 ```
+
+今週刊使用 `/group_search/article?keywords={關鍵字}&sortBy=latest`，依 `page` 分頁並核對刊登日期。遇到缺頁、日期無法核實或達到 20 頁上限仍無法確認涵蓋範圍時，會保留已確認結果並列出待補查項目。今週刊也可使用 `--site-search-endpoint`。有多個關鍵字待補查時，以可重複的 `--businesstoday-fallback-keyword` 明確指定要送出的 `site:www.businesstoday.com.tw` 查詢。
 
 輸出目錄包含 `search-report.md`、`search-results.json` 和保存搜尋紀錄的 `search.sqlite`。結束碼 `0` 表示所有選定來源都完成，`2` 表示部分完成，`1` 表示指令或輸出錯誤。
 

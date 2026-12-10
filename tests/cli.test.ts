@@ -87,7 +87,7 @@ test("runs the media profile into an independent output with no government sourc
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-media-cli-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const offlineFetch = `data:text/javascript,${encodeURIComponent(
-    'globalThis.fetch = async (input) => new URL(String(input)).pathname === "/robots.txt" ? new Response("User-agent: *\\nDisallow: /search/\\n") : new Response("not requested", { status: 500 });',
+    'globalThis.fetch = async (input) => new URL(String(input)).pathname === "/robots.txt" ? new Response("User-agent: *\\nDisallow: /search/\\nDisallow: /group_search/\\n") : new Response("not requested", { status: 500 });',
   )}`;
   const outputDirectory = join(directory, "output", "media");
   const result = spawnSync(
@@ -115,7 +115,7 @@ test("runs the media profile into an independent output with no government sourc
   );
   assert.deepEqual(
     output.sources.map(({ id }: { id: string }) => id),
-    ["udn-news", "money-udn-news", "ctee-news"],
+    ["udn-news", "money-udn-news", "ctee-news", "businesstoday-news"],
   );
   assert.equal(output.items.length, 0);
   assert.equal(output.source, null);
@@ -123,17 +123,21 @@ test("runs the media profile into an independent output with no government sourc
   const configuredKeywords = [
     ...new Set(mediaSearchTopics.flatMap(({ keywords }) => keywords)),
   ];
-  assert.deepEqual(
-    output.keywordSearches.map(({ keyword }: { keyword: string }) => keyword),
-    configuredKeywords,
-  );
-  assert.ok(
-    output.keywordSearches.every(
-      (search: { sourceId: string; collectionMethod: string }) =>
-        search.sourceId === "ctee-news" &&
-        search.collectionMethod === "not_run",
-    ),
-  );
+  for (const sourceId of ["ctee-news", "businesstoday-news"]) {
+    const searches = output.keywordSearches.filter(
+      (search: { sourceId: string }) => search.sourceId === sourceId,
+    );
+    assert.deepEqual(
+      searches.map(({ keyword }: { keyword: string }) => keyword),
+      configuredKeywords,
+    );
+    assert.ok(
+      searches.every(
+        (search: { collectionMethod: string }) =>
+          search.collectionMethod === "not_run",
+      ),
+    );
+  }
   assert.match(output.followUps[0].detail, /robots\.txt/);
 });
 
@@ -176,80 +180,97 @@ test("allows selecting Economic Daily alone from the media profile", (t) => {
   assert.deepEqual(output.sources[0].pages, []);
 });
 
-test("runs only explicitly selected CTEE fallback queries through a configured endpoint", (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "tax-radar-ctee-cli-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const offlineFetch = `data:text/javascript,${encodeURIComponent(`
+for (const { id, option, host, searchPath, articlePath } of [
+  {
+    id: "ctee-news",
+    option: "--ctee-fallback-keyword",
+    host: "www.ctee.com.tw",
+    searchPath: "/search/",
+    articlePath: "/news/20261202700001-430104",
+  },
+  {
+    id: "businesstoday-news",
+    option: "--businesstoday-fallback-keyword",
+    host: "www.businesstoday.com.tw",
+    searchPath: "/group_search/article",
+    articlePath: "/article/category/183013/post/202612100023/",
+  },
+]) {
+  test(`runs only explicitly selected ${id} fallback queries through a configured endpoint`, (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "tax-radar-ctee-cli-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const offlineFetch = `data:text/javascript,${encodeURIComponent(`
     import timers from "node:timers/promises";
     timers.setTimeout = async () => {};
     globalThis.fetch = async (input) => {
       const url = new URL(String(input));
       if (url.host === "search.example.test") {
-        if (url.searchParams.get("q") !== "site:www.ctee.com.tw 所得稅") {
+        if (url.searchParams.get("q") !== "site:${host} 所得稅") {
           throw new Error("unexpected site query");
         }
         return Response.json([{
           title: "搜尋線索",
-          url: "https://www.ctee.com.tw/news/20261202700001-430104"
+          url: "https://${host}${articlePath}"
         }]);
       }
       if (url.pathname === "/robots.txt") return new Response("User-agent: *");
-      if (url.pathname.startsWith("/search/")) return new Response("", { status: 403 });
-      if (url.pathname === "/news/20261202700001-430104") {
+      if (url.pathname.startsWith("${searchPath}")) return new Response("", { status: 403 });
+      if (url.pathname === "${articlePath}") {
         return new Response('<meta property="article:published_time" content="2026-12-02"><h1>原文</h1>');
       }
       throw new Error("unexpected article request");
     };
   `)}`;
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--disable-warning=ExperimentalWarning",
-      "--import",
-      offlineFetch,
-      cli,
-      "--profile",
-      "media",
-      "--source",
-      "ctee-news",
-      "--start",
-      "2026-12-02",
-      "--end",
-      "2026-12-08",
-      "--site-search-endpoint",
-      "https://search.example.test/lookup",
-      "--ctee-fallback-keyword",
-      "所得稅",
-    ],
-    { cwd: directory, encoding: "utf8", timeout: 15_000 },
-  );
-  assert.ifError(result.error);
-  assert.equal(result.status, 2, result.stderr);
-  const output = JSON.parse(
-    readFileSync(
-      join(directory, "output", "media", "ctee-news", "search-results.json"),
-      "utf8",
-    ),
-  );
-  const configuredKeywords = new Set(
-    mediaSearchTopics.flatMap(({ keywords }) => keywords),
-  );
-  assert.equal(
-    output.keywordSearches.filter(
-      (search: { collectionMethod: string }) =>
-        search.collectionMethod === "station_search",
-    ).length,
-    configuredKeywords.size,
-  );
-  assert.deepEqual(
-    output.keywordSearches
-      .filter(
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--disable-warning=ExperimentalWarning",
+        "--import",
+        offlineFetch,
+        cli,
+        "--profile",
+        "media",
+        "--source",
+        id,
+        "--start",
+        "2026-12-02",
+        "--end",
+        "2026-12-08",
+        "--site-search-endpoint",
+        "https://search.example.test/lookup",
+        option,
+        "所得稅",
+      ],
+      { cwd: directory, encoding: "utf8", timeout: 15_000 },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 2, result.stderr);
+    const output = JSON.parse(
+      readFileSync(
+        join(directory, "output", "media", id, "search-results.json"),
+        "utf8",
+      ),
+    );
+    const configuredKeywords = new Set(
+      mediaSearchTopics.flatMap(({ keywords }) => keywords),
+    );
+    assert.equal(
+      output.keywordSearches.filter(
         (search: { collectionMethod: string }) =>
-          search.collectionMethod === "site_search",
-      )
-      .map(({ query }: { query: string }) => query),
-    ["site:www.ctee.com.tw 所得稅"],
-  );
-  assert.equal(output.items[0]?.title, "原文");
-  assert.equal(output.items[0]?.dateBasis.raw, "2026-12-02");
-});
+          search.collectionMethod === "station_search",
+      ).length,
+      configuredKeywords.size,
+    );
+    assert.deepEqual(
+      output.keywordSearches
+        .filter(
+          (search: { collectionMethod: string }) =>
+            search.collectionMethod === "site_search",
+        )
+        .map(({ query }: { query: string }) => query),
+      [`site:${host} 所得稅`],
+    );
+    assert.equal(output.items[0]?.title, "原文");
+    assert.equal(output.items[0]?.dateBasis.raw, "2026-12-02");
+  });
+}

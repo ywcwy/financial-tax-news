@@ -7,6 +7,7 @@ import { uniqueMediaKeywords } from "./media-search-settings.ts";
 import { openSearchRuns } from "./search-runs.ts";
 import { searchWindow } from "./search.ts";
 import { createCteeSource } from "./tools/media-search/ctee.ts";
+import { createBusinessTodaySource } from "./tools/media-search/businesstoday.ts";
 import { createEndpointSiteSearch } from "./tools/site-search.ts";
 
 const usage =
@@ -23,6 +24,7 @@ async function main(argv: string[]) {
       output: { type: "string" },
       "site-search-endpoint": { type: "string" },
       "ctee-fallback-keyword": { type: "string", multiple: true },
+      "businesstoday-fallback-keyword": { type: "string", multiple: true },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -42,7 +44,7 @@ async function main(argv: string[]) {
     console.log(outputHint);
     if (profileName === "media") {
       console.log(
-        "工商時報補查：--site-search-endpoint URL [--ctee-fallback-keyword 關鍵字 ...]",
+        "媒體補查：--site-search-endpoint URL [--ctee-fallback-keyword 關鍵字 ...] [--businesstoday-fallback-keyword 關鍵字 ...]",
       );
     }
     return;
@@ -62,32 +64,48 @@ async function main(argv: string[]) {
     );
   }
   const endpoint = values["site-search-endpoint"];
-  const fallbackKeywords = values["ctee-fallback-keyword"];
-  if (endpoint !== undefined && !selectedSourceIds.includes("ctee-news")) {
-    throw new Error("--site-search-endpoint 須搭配工商時報來源。");
+  const fallbackSources = [
+    {
+      id: "ctee-news",
+      option: "ctee-fallback-keyword",
+      createSource: createCteeSource,
+    },
+    {
+      id: "businesstoday-news",
+      option: "businesstoday-fallback-keyword",
+      createSource: createBusinessTodaySource,
+    },
+  ] as const;
+  const selectedFallbackSources = fallbackSources.filter(({ id }) =>
+    selectedSourceIds.includes(id),
+  );
+  if (endpoint !== undefined && !selectedFallbackSources.length) {
+    throw new Error("--site-search-endpoint 須搭配工商時報或今週刊來源。");
   }
-  if (fallbackKeywords) {
-    if (endpoint === undefined)
+  const configured = new Set(
+    uniqueMediaKeywords().map(({ keyword }) => keyword),
+  );
+  for (const { id, option } of fallbackSources) {
+    const keywords = values[option];
+    if (!keywords) continue;
+    if (endpoint === undefined || !selectedSourceIds.includes(id))
       throw new Error(
-        "--ctee-fallback-keyword 須搭配 --site-search-endpoint。",
+        `--${option} 須搭配 ${id} 來源及 --site-search-endpoint。`,
       );
-    const configured = new Set(
-      uniqueMediaKeywords().map(({ keyword }) => keyword),
-    );
-    if (fallbackKeywords.some((keyword) => !configured.has(keyword)))
-      throw new Error("補查關鍵字須來自工商時報搜尋設定。");
+    if (keywords.some((keyword) => !configured.has(keyword)))
+      throw new Error("補查關鍵字須來自媒體搜尋設定。");
   }
-  const sources =
-    endpoint === undefined
-      ? profile.sources
-      : profile.sources.map((source) =>
-          source.id === "ctee-news"
-            ? createCteeSource({
-                siteSearch: createEndpointSiteSearch(endpoint),
-                fallbackKeywords,
-              })
-            : source,
-        );
+  const siteSearch =
+    endpoint === undefined ? undefined : createEndpointSiteSearch(endpoint);
+  const sources = profile.sources.map((source) => {
+    const fallback = selectedFallbackSources.find(({ id }) => id === source.id);
+    return siteSearch && fallback
+      ? fallback.createSource({
+          siteSearch,
+          fallbackKeywords: values[fallback.option],
+        })
+      : source;
+  });
   const sourceDirectory =
     selectedSourceIds.length === profile.sources.length
       ? ""
