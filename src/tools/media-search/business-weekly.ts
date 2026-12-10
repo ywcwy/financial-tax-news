@@ -240,6 +240,10 @@ function createTool({
             const { total, rows } = parseStationPage(text);
             if (total !== null) pageEvidence.reportedTotal = total;
             pageEvidence.matchedElements = rows.length;
+            const pageNumber =
+              keywords.findIndex(
+                ({ keyword: candidate }) => candidate === keyword,
+              ) + 1;
             const previouslyObserved = new Set(observedUrls);
 
             for (const { title, url, rawDate } of rows) {
@@ -303,6 +307,9 @@ function createTool({
               });
             }
 
+            progress?.(
+              `關鍵字 ${pageNumber}/${keywords.length}「${keyword}」，第 ${page} 頁讀到 ${rows.length} 筆，累計 ${observedUrls.size} 筆。`,
+            );
             if (total === null)
               throw new Error("站內搜尋未回傳有效的結果總筆數。");
             firstTotal ??= total;
@@ -397,6 +404,9 @@ function createTool({
         const station = await searchKeyword(entry);
         const { items, articleIssues, reason, diagnostic, query, method } =
           station;
+        progress?.(
+          `關鍵字「${keyword}」完成，時間窗內收錄 ${items.length} 筆。`,
+        );
         stationReachable ||= station.stationReachable;
         const followUps = reason ? [followUp(keyword, reason, diagnostic)] : [];
         const fallbackReason =

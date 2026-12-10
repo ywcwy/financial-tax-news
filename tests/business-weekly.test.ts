@@ -34,6 +34,7 @@ function withTotal(rows: string, total: number) {
 test("collects body-text hits across pages and retains each keyword and the inclusive dates", async () => {
   const requested: Array<[string | null, string | null]> = [];
   const evidence: SearchEvidence[] = [];
+  const progress: string[] = [];
   const source = createBusinessWeeklySource({
     wait,
     topics: [
@@ -76,9 +77,11 @@ test("collects body-text hits across pages and retains each keyword and the incl
     },
   });
 
-  const result = await source
-    .createTool()
-    .search(window, (entry) => evidence.push(entry));
+  const result = await source.createTool().search(
+    window,
+    (entry) => evidence.push(entry),
+    (message) => progress.push(message),
+  );
 
   assert.equal(result.status, "complete");
   assert.deepEqual(requested, [
@@ -104,6 +107,14 @@ test("collects body-text hits across pages and retains each keyword and the incl
     "finance",
   ]);
   assert.equal(hits[0]?.dateBasis.raw, "2026.12.03");
+  assert.ok(
+    progress.includes("關鍵字 1/2「遺產稅」，第 1 頁讀到 2 筆，累計 2 筆。"),
+  );
+  assert.ok(
+    progress.some((message) =>
+      /^關鍵字「遺產稅」完成，時間窗內收錄 \d+ 筆。$/.test(message),
+    ),
+  );
 });
 
 test("verifies a targeted site lead on the original article and preserves incomplete station coverage", async () => {
