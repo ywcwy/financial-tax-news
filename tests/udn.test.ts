@@ -276,9 +276,11 @@ test("opens the same keyword URL in a browser and uses its fully loaded results"
     browserFactory: async (userAgent) => {
       loadedUserAgent = userAgent;
       return {
-        async load(url, startDate) {
+        async load(url, startDate, _progress, allowsPath) {
           loadedUrl = url;
           loadedStartDate = startDate;
+          assert.equal(allowsPath(url), true);
+          assert.equal(allowsPath(new URL("/news/preview/123", url)), false);
           return {
             html: searchPage(),
             exhausted: true,
@@ -296,7 +298,9 @@ test("opens the same keyword URL in a browser and uses its fully loaded results"
     request: async (input) => {
       const url = new URL(String(input));
       return url.pathname === "/robots.txt"
-        ? new Response("User-agent: financial-tax-news\\nAllow: /\\n")
+        ? new Response(
+            "User-agent: financial-tax-news\nDisallow: /news/preview/\n",
+          )
         : new Response('<p>找到 2 筆</p><div class="load-more">載入更多</div>');
     },
   });
@@ -439,20 +443,24 @@ test("refreshes UDN robots rules when the site-search provider fails", async (t)
   assert.match(result.followUps[0]?.detail ?? "", /重新檢查 UDN robots.txt/);
 });
 
-test("uses a permitted site-search lead when robots blocks the station-search path", async (t) => {
+test("searches allowed keywords and uses a permitted site lead for a keyword-specific robots block", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-udn-robots-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const requests: string[] = [];
   const siteQueries: string[] = [];
   const source = createUdnSource({
     wait: async () => {},
-    topics: [{ id: "one", name: "測試主題", keywords: ["遺產稅"] }],
+    topics: [{ id: "one", name: "測試主題", keywords: ["遺產稅", "信託"] }],
     request: async (input) => {
       const url = new URL(String(input));
       requests.push(url.href);
       if (url.pathname === "/robots.txt") {
-        return new Response("User-agent: *\nDisallow: /search/\n");
+        return new Response(
+          "User-agent: *\nDisallow: /search/word/2/遺產稅$\n",
+        );
       }
+      if (decodeURIComponent(url.pathname) === "/search/word/2/信託")
+        return new Response("<p>查無相關結果</p>");
       assert.match(url.pathname, /^\/news\/story\//);
       return new Response(
         '<meta property="article:published_time" content="2026-12-05T08:00:00+08:00">',
@@ -479,8 +487,13 @@ test("uses a permitted site-search lead when robots blocks the station-search pa
   assert.equal(result.status, "complete");
   assert.deepEqual(siteQueries, ["site:udn.com 遺產稅"]);
   assert.deepEqual(
-    requests.map((url) => new URL(url).pathname),
-    ["/robots.txt", "/robots.txt", "/news/story/7339/654321"],
+    requests.map((url) => decodeURIComponent(new URL(url).pathname)),
+    [
+      "/robots.txt",
+      "/search/word/2/信託",
+      "/robots.txt",
+      "/news/story/7339/654321",
+    ],
   );
   assert.equal(result.items[0]?.publicationDate, "2026-12-05");
   assert.deepEqual(result.followUps, []);

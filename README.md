@@ -15,7 +15,7 @@ npm ci
 npm start
 ```
 
-CLI 預設搜尋目前設定中的所有來源。時間窗包含起訖兩日，台灣財稅設定使用 `Asia/Taipei`。
+CLI 預設搜尋所有官方來源。時間窗包含起訖兩日，台灣財稅設定使用 `Asia/Taipei`。
 
 ```sh
 npm run search -- --start 2026-12-02 --end 2026-12-08

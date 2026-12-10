@@ -561,6 +561,49 @@ test("truncates transport error messages saved to diagnostics", async (t) => {
   assert.ok(diagnostic?.errorMessage?.endsWith("x".repeat(300)));
 });
 
+test("applies refreshed robots rules to subsequent keyword requests", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-money-udn-robots-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const paths: string[] = [];
+  const source = createMoneyUdnSource({
+    wait: async () => {},
+    topics: [
+      { id: "tax", name: "稅務", keywords: ["所得稅", "信託", "遺產稅"] },
+    ],
+    request: async (input) => {
+      const path = decodeURIComponent(new URL(String(input)).pathname);
+      paths.push(path);
+      if (path === "/robots.txt") {
+        return new Response(
+          paths.length === 1
+            ? "User-agent: *\nAllow: /\n"
+            : "User-agent: *\nDisallow: /search/result/1001/信託\n",
+        );
+      }
+      if (path.endsWith("/所得稅"))
+        return new Response("Unavailable", { status: 503 });
+      return new Response(
+        '<section class="listPage__searchResults"><span class="results-total__number">0</span></section>',
+      );
+    },
+  });
+  const runs = openSearchRuns(directory, { sources: [source] });
+  t.after(runs.close);
+
+  const result = await runs.submit(window).completion;
+
+  assert.equal(result.status, "partial");
+  assert.deepEqual(paths, [
+    "/robots.txt",
+    "/search/result/1001/所得稅",
+    "/robots.txt",
+    "/search/result/1001/遺產稅",
+  ]);
+  assert.deepEqual(result.completedKeywords, [
+    { sourceId: "money-udn-news", keyword: "遺產稅" },
+  ]);
+});
+
 test("uses a targeted site search when robots disallows the station-search path", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-money-udn-robots-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

@@ -12,7 +12,10 @@ import {
 import { readRobots, robotsAllows } from "../robots.ts";
 import type { SearchEvidence, SourceDefinition } from "../search-tool.ts";
 import type { SiteSearchTool } from "../site-search.ts";
-import { verifySiteSearchArticles } from "./article-fallback.ts";
+import {
+  hasStationOutage,
+  verifySiteSearchArticles,
+} from "./article-fallback.ts";
 import { mediaErrorMessage, pacedFetch } from "./media-request.ts";
 
 import {
@@ -303,6 +306,7 @@ export function createBusinessTodaySource({
           if (robots === undefined) await refreshRules();
         }
 
+        const reachability: boolean[] = [];
         for (const [index, entry] of keywords.entries()) {
           const result = await searchKeyword(
             entry,
@@ -310,6 +314,12 @@ export function createBusinessTodaySource({
             sendRequest,
             () => robots,
             progress,
+          );
+          reachability.push(
+            result.search.diagnostic?.pagination?.pages.some(
+              ({ reportedTotal, matchedElements }) =>
+                reportedTotal !== undefined || matchedElements > 0,
+            ) ?? false,
           );
           if (
             result.search.reason &&
@@ -352,6 +362,7 @@ export function createBusinessTodaySource({
         const needsBulkApproval =
           pending.length > 1 &&
           (pending.length === keywords.length ||
+            hasStationOutage(reachability) ||
             (robots !== undefined &&
               !robotsAllows(robots, searchRoot, userAgent)));
         let deferred = 0;

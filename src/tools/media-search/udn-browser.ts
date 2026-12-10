@@ -15,7 +15,8 @@ export interface UdnBrowserSession {
   load(
     url: URL,
     startDate: string,
-    progress?: SearchProgress,
+    progress: SearchProgress | undefined,
+    allowsPath: (target: URL) => boolean,
   ): Promise<BrowserLoadResult>;
   close(): Promise<void>;
 }
@@ -86,9 +87,53 @@ export async function openUdnBrowserSession(
   const browser = await chromium.launch({ headless: true });
 
   return {
-    async load(url, startDate, progress) {
-      const page = await browser.newPage({ userAgent });
+    async load(url, startDate, progress, allowsPath) {
+      const page = await browser.newPage({
+        userAgent,
+        serviceWorkers: "block",
+      });
+      let blockedUrl: string | undefined;
       try {
+        await page.context().routeWebSocket("**/*", (socket) => socket.close());
+        await page.context().route("**/*", async (route) => {
+          const request = route.request();
+          const target = new URL(request.url());
+          const collectsResults = [
+            "document",
+            "xhr",
+            "fetch",
+            "eventsource",
+          ].includes(request.resourceType());
+          if (
+            target.origin === url.origin ? !allowsPath(target) : collectsResults
+          ) {
+            if (collectsResults) blockedUrl ??= target.href;
+            await route.abort();
+            return;
+          }
+          // Chromium only intercepts the first request in a redirect chain.
+          const response = await route
+            .fetch({ maxRedirects: 0, timeout: 20_000 })
+            .catch(() => null);
+          if (!response) {
+            await route.abort();
+            return;
+          }
+          try {
+            if (
+              response.status() >= 300 &&
+              response.status() < 400 &&
+              response.headers().location
+            ) {
+              if (collectsResults) blockedUrl ??= target.href;
+              await route.abort();
+            } else {
+              await route.fulfill({ response });
+            }
+          } finally {
+            await response.dispose();
+          }
+        });
         const response = await page.goto(url.href, {
           waitUntil: "domcontentloaded",
           timeout: 30_000,
@@ -104,6 +149,17 @@ export async function openUdnBrowserSession(
         let stagnantActions = 0;
         let actions = 0;
         for (let action = 0; action < MAX_LOAD_ACTIONS; action++) {
+          if (blockedUrl) {
+            return {
+              html: await page.content(),
+              exhausted: false,
+              detail: `瀏覽器續載路徑未通過驗證：${blockedUrl}`,
+              actions,
+              loadedCount: count,
+              expectedCount: expected,
+              stopReason: "continuation_request_blocked",
+            };
+          }
           if (await passedStartDate(page, startDate)) {
             return {
               html: await page.content(),
@@ -168,7 +224,7 @@ export async function openUdnBrowserSession(
           }
 
           stagnantActions++;
-          if (stagnantActions >= MAX_STAGNANT_ACTIONS) {
+          if (stagnantActions >= MAX_STAGNANT_ACTIONS && !blockedUrl) {
             return {
               html: await page.content(),
               exhausted:

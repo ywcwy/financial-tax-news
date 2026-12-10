@@ -29,6 +29,21 @@ interface VerifiedArticle {
 
 type VerificationIssue = Pick<FollowUp, "detail" | "item" | "diagnostic">;
 
+export function hasStationOutage(reachability: readonly boolean[]): boolean {
+  // A host can go down after earlier keywords succeed. Three consecutive
+  // unavailable queries are enough to defer a potentially large fallback.
+  return (
+    reachability.length > 1 &&
+    (reachability.every((available) => !available) ||
+      reachability.some(
+        (available, index) =>
+          !available &&
+          reachability[index - 1] === false &&
+          reachability[index - 2] === false,
+      ))
+  );
+}
+
 type ArticleFallbackResult =
   | { kind: "no_pending" | "batch_blocked" | "verifier_missing" }
   | {

@@ -14,7 +14,10 @@ import {
 import { readRobots, robotsAllows } from "../robots.ts";
 import type { SearchTool, SourceDefinition } from "../search-tool.ts";
 import type { SiteSearchTool } from "../site-search.ts";
-import { verifySiteSearchArticles } from "./article-fallback.ts";
+import {
+  hasStationOutage,
+  verifySiteSearchArticles,
+} from "./article-fallback.ts";
 import {
   mediaErrorMessage,
   pacedFetch,
@@ -418,7 +421,7 @@ function createTool({
       }
 
       let partial = false;
-      let stationReachable = false;
+      const reachability: boolean[] = [];
       const pending: PendingKeyword[] = [];
       for (const [index, entry] of keywords.entries()) {
         const { keyword, topicIds } = entry;
@@ -431,7 +434,7 @@ function createTool({
         progress?.(
           `關鍵字「${keyword}」完成，時間窗內收錄 ${items.length} 筆。`,
         );
-        stationReachable ||= station.stationReachable;
+        reachability.push(station.stationReachable);
         const followUps = reason ? [followUp(keyword, reason, diagnostic)] : [];
         const fallbackReason =
           reason ??
@@ -461,7 +464,10 @@ function createTool({
         });
       }
 
-      if (!stationReachable && pending.length > 1) {
+      if (
+        pending.length > 1 &&
+        (pending.length === keywords.length || hasStationOutage(reachability))
+      ) {
         const detail = `${pending.length} 個關鍵字需要 site: 補查；已停止並等待使用者決定。`;
         progress?.(detail);
         record({

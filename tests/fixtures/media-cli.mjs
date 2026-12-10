@@ -24,7 +24,7 @@ const udn = `
   <p>共有 3 筆</p>
   <article class="story-list__text">
     <a href="/news/story/7339/100?from=search">起日報導</a>
-    <time>2026-12-01 08:00</time>
+    <time>無刊登日期</time>
   </article>
   <article class="story-list__text">
     <a href="/news/story/7339/100?from=more">起日報導</a>
@@ -58,6 +58,23 @@ globalThis.fetch = async (input, init) => {
   if (url.host === "search.example.test") {
     const query = url.searchParams.get("q");
     if (
+      partial &&
+      query === "site:money.udn.com 信託" &&
+      requests.at(-1) === "https://money.udn.com/robots.txt"
+    ) {
+      requests.push(query);
+      return Response.json([
+        {
+          title: "已收錄原文",
+          url: "https://money.udn.com/money/story/5599/9929941",
+        },
+        {
+          title: "補查原文",
+          url: "https://money.udn.com/money/story/5599/809",
+        },
+      ]);
+    }
+    if (
       !partial ||
       query !== "site:udn.com 所得稅" ||
       requests.at(-1) !== "https://udn.com/robots.txt"
@@ -74,7 +91,11 @@ globalThis.fetch = async (input, init) => {
   if (!hosts.has(url.host)) unexpected(url);
   if (url.pathname === "/robots.txt") {
     checked.add(url.host);
-    return new Response("User-agent: *\nAllow: /\n");
+    const disallow =
+      partial && url.host === "money.udn.com"
+        ? "Disallow: /search/result/1001/信託/2\n"
+        : "";
+    return new Response(`User-agent: *\nAllow: /\n${disallow}`);
   }
   if (!checked.has(url.host)) unexpected(url);
 
@@ -94,6 +115,8 @@ globalThis.fetch = async (input, init) => {
     url.host === "money.udn.com" &&
     url.pathname.startsWith("/search/result/1001/")
   ) {
+    if (partial && decodeURIComponent(url.pathname).endsWith("/信託/2"))
+      unexpected(url);
     const second = url.pathname.split("/").length === 6;
     const rows = second
       ? [
@@ -107,9 +130,22 @@ globalThis.fetch = async (input, init) => {
       </section>`);
   }
   if (
+    partial &&
+    url.host === "money.udn.com" &&
+    ["/money/story/5599/9929941", "/money/story/5599/809"].includes(
+      url.pathname,
+    )
+  ) {
+    return new Response(
+      '<meta property="article:published_time" content="2026-12-09T08:00:00+08:00"><h1>經濟日報原文</h1>',
+    );
+  }
+  if (
     url.host === "www.businesstoday.com.tw" &&
     url.pathname === "/group_search/article"
   ) {
+    if (partial && url.searchParams.get("keywords") !== "所得稅")
+      return new Response("Station unavailable", { status: 503 });
     const page = Number(url.searchParams.get("page") ?? "1");
     if (!todayPages[page - 1]) unexpected(url);
     return new Response(
@@ -124,8 +160,9 @@ globalThis.fetch = async (input, init) => {
     url.pathname === "/Search/GetSolrSearchData" &&
     init.method === "POST"
   ) {
-    if (new URLSearchParams(init.body).get("page") !== "1") unexpected(url);
-    return partial
+    const form = new URLSearchParams(init.body);
+    if (form.get("page") !== "1") unexpected(url);
+    return partial && form.get("wd") !== "所得稅"
       ? new Response("Station unavailable", { status: 503 })
       : Response.json(weekly);
   }

@@ -220,7 +220,8 @@ for (const partial of [false, true]) {
     ];
     assert.equal(keywords.length, 57);
     for (const { id, name, host } of sources) {
-      const blocked = partial && id === "business-weekly-news";
+      const outage =
+        partial && ["business-weekly-news", "businesstoday-news"].includes(id);
       const station = output.keywordSearches.filter(
         (search) =>
           search.sourceId === id &&
@@ -234,14 +235,15 @@ for (const partial of [false, true]) {
         output.completedKeywords
           .filter(({ sourceId }) => sourceId === id)
           .map(({ keyword }) => keyword),
-        blocked ? [] : keywords,
+        outage
+          ? ["所得稅"]
+          : keywords.filter(
+              (keyword) =>
+                !(partial && id === "money-udn-news" && keyword === "信託"),
+            ),
       );
       const items = output.items.filter(({ source }) => source.id === id);
       assert.match(report, new RegExp(name));
-      if (blocked) {
-        assert.deepEqual(items, []);
-        continue;
-      }
       assert.ok(items.length);
       for (const item of items) {
         assert.deepEqual(item.publisher, { kind: "media", name });
@@ -268,13 +270,21 @@ for (const partial of [false, true]) {
         [new URL(url).pathname, keywordMatches?.[0]?.keyword].join(" "),
       );
       assert.equal(new Set(hits).size, hits.length);
-      assert.ok(new Set(items.map(({ url }) => url)).size < items.length);
+      if (outage) {
+        assert.ok(
+          items.every(
+            ({ keywordMatches }) => keywordMatches?.[0]?.keyword === "所得稅",
+          ),
+        );
+      } else {
+        assert.ok(new Set(items.map(({ url }) => url)).size < items.length);
+      }
       assert.ok(report.replaceAll("\\_", "_").includes(items[0]!.url));
       assert.ok(report.includes(items[0]!.dateBasis.raw));
     }
     assert.deepEqual(
       requests.filter((url) => url.startsWith("site:")),
-      partial ? ["site:udn.com 所得稅"] : [],
+      partial ? ["site:udn.com 所得稅", "site:money.udn.com 信託"] : [],
     );
     if (partial) {
       const fallback = output.items.find(
@@ -289,7 +299,28 @@ for (const partial of [false, true]) {
         "https://udn.com/news/story/7339/809",
       );
       assert.match(fallback?.keywordMatches?.[0]?.reason ?? "", /503/);
-      assert.match(report, /57 個關鍵字需要 site: 補查[\s\S]*等待使用者決定/);
+      const moneyHits = output.items.filter(
+        ({ source, keywordMatches }) =>
+          source.id === "money-udn-news" &&
+          keywordMatches?.[0]?.keyword === "信託",
+      );
+      assert.equal(moneyHits.length, 3);
+      assert.equal(moneyHits[0]?.dateBasis.raw, "2026-12-09 16:11");
+      assert.equal(moneyHits[2]?.title, "經濟日報原文");
+      assert.ok(
+        output.followUps.some(
+          ({ sourceId, detail, diagnostic }) =>
+            sourceId === "money-udn-news" &&
+            detail.includes("robots.txt") &&
+            diagnostic?.url &&
+            decodeURIComponent(diagnostic.url).includes("/信託/2?"),
+        ),
+      );
+      assert.match(
+        report,
+        /56 個關鍵字需要補查；大量 site: 補查前須由使用者決定/,
+      );
+      assert.match(report, /56 個關鍵字需要 site: 補查[\s\S]*等待使用者決定/);
       assert.match(report, /HTTP 503/);
     } else {
       assert.deepEqual(output.followUps, []);

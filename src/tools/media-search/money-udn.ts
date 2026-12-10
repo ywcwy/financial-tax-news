@@ -12,9 +12,9 @@ import {
   uniqueMediaKeywords,
   type MediaSearchTopic,
 } from "../../media-search-settings.ts";
-import { readRobots, robotsAllows } from "../robots.ts";
+import { readRobots, robotsAllows, robotsAllowsInScope } from "../robots.ts";
 import { verifySiteSearchArticles } from "./article-fallback.ts";
-import { pacedFetch, readMediaPage } from "./media-request.ts";
+import { mediaArticleUrl, pacedFetch, readMediaPage } from "./media-request.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import type {
   SearchEvidence,
@@ -77,27 +77,6 @@ interface ArticleIssue {
   missingDateIdentity?: string;
 }
 
-function canonicalArticleUrl(
-  href: string | undefined,
-  base: URL,
-): string | null {
-  if (!href?.trim() || href.trim().startsWith("#")) return null;
-  try {
-    const url = new URL(href, base);
-    if (
-      (url.protocol !== "http:" && url.protocol !== "https:") ||
-      url.host !== MONEY_UDN_HOST ||
-      url.username ||
-      url.password
-    )
-      return null;
-    url.hash = "";
-    return url.href;
-  } catch {
-    return null;
-  }
-}
-
 function articleKey(url: string): string {
   const parsed = new URL(url);
   return `${parsed.hostname}${parsed.pathname.replace(/\/$/, "")}`;
@@ -133,7 +112,7 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedPage {
   rows.each((_, element) => {
     const row = $(element);
     const anchor = row.find(".story__content a[href]").first();
-    const url = canonicalArticleUrl(anchor.attr("href"), pageUrl);
+    const url = mediaArticleUrl(anchor.attr("href"), pageUrl)?.href;
     if (!url || seen.has(articleKey(url))) return;
     seen.add(articleKey(url));
     const title = (
@@ -315,7 +294,7 @@ export function createMoneyUdnSearchTool({
         evidence.push(entry);
       };
       const keywords = uniqueMediaKeywords(topics);
-      let robots: string;
+      let robots: string | undefined;
       progress?.(`檢查 robots.txt，準備搜尋 ${keywords.length} 個關鍵字。`);
       try {
         robots = await readRobots(
@@ -354,15 +333,29 @@ export function createMoneyUdnSearchTool({
           window.start.replaceAll("-", ""),
         );
         boundedUrl.searchParams.set("end_date", window.end.replaceAll("-", ""));
-        if (!robotsAllows(robots, boundedUrl, userAgent)) {
-          const reason = "robots.txt 禁止站內搜尋路徑。";
-          if (keywords.length > 1) {
+        if (
+          robots === undefined ||
+          !robotsAllows(robots, boundedUrl, userAgent)
+        ) {
+          const reason =
+            robots === undefined
+              ? "無法重新確認 robots.txt 規則。"
+              : "robots.txt 禁止站內搜尋路徑。";
+          if (
+            keywords.length > 1 &&
+            (robots === undefined ||
+              !robotsAllowsInScope(
+                robots,
+                new URL(MONEY_UDN_SEARCH_URL),
+                userAgent,
+              ))
+          ) {
             save({
               items: [],
               followUps: [
                 makeFollowUp(
                   keyword,
-                  `robots.txt 禁止站內搜尋路徑，影響 ${keywords.length} 個關鍵字；大量 site: 補查前須由使用者決定。`,
+                  `${reason} 可能影響 ${keywords.length} 個關鍵字；大量 site: 補查前須由使用者決定。`,
                   {
                     diagnostic: {
                       stage: "robots",
@@ -404,6 +397,7 @@ export function createMoneyUdnSearchTool({
           const seenUrls = new Set<string>();
           let reason: string | undefined;
           let stopReason = "end_of_listing";
+          let blockedUrl: string | undefined;
           let previousPageOldestDate: string | null = null;
           let dateOrderChanged = false;
 
@@ -413,9 +407,10 @@ export function createMoneyUdnSearchTool({
             );
             const url = new URL(queryUrl);
             if (page > 1) url.pathname += `/${page}`;
-            if (!robotsAllows(robots, url, userAgent)) {
+            if (robots === undefined || !robotsAllows(robots, url, userAgent)) {
               reason = "robots.txt 禁止讀取站內搜尋分頁。";
-              stopReason = "robots_disallowed";
+              stopReason = "pagination_robots_disallowed";
+              blockedUrl = url.href;
               break;
             }
             try {
@@ -435,21 +430,19 @@ export function createMoneyUdnSearchTool({
                 (!response.ok &&
                   (parsed.reportedTotal !== 0 || parsed.matchedElements > 0))
               ) {
-                let currentRobots: string | undefined;
                 try {
-                  currentRobots = await readRobots(
+                  robots = await readRobots(
                     "https://money.udn.com",
                     sendRequest,
                     userAgent,
                   );
                 } catch {
-                  // The search failure itself remains recorded below.
+                  robots = undefined;
                 }
                 if (
-                  currentRobots &&
-                  !robotsAllows(currentRobots, url, userAgent)
+                  robots !== undefined &&
+                  !robotsAllows(robots, url, userAgent)
                 ) {
-                  robots = currentRobots;
                   reason = `HTTP ${response.status}；重新讀取的 robots.txt 禁止站內搜尋路徑。`;
                   stopReason = "robots_disallowed";
                 } else {
@@ -466,7 +459,16 @@ export function createMoneyUdnSearchTool({
                   matchedElements: 0,
                   overlap: 0,
                 });
-                if (stopReason === "robots_disallowed" && keywords.length > 1) {
+                if (
+                  stopReason === "robots_disallowed" &&
+                  keywords.length > 1 &&
+                  robots !== undefined &&
+                  !robotsAllowsInScope(
+                    robots,
+                    new URL(MONEY_UDN_SEARCH_URL),
+                    userAgent,
+                  )
+                ) {
                   save(
                     keywordEvidence(
                       keyword,
@@ -655,7 +657,7 @@ export function createMoneyUdnSearchTool({
                   userAgent,
                 );
               } catch {
-                // Preserve the station request failure even if robots.txt cannot be refreshed.
+                robots = undefined;
               }
               reason = `站內搜尋失敗：${errorMessage ?? "未知錯誤"}`;
               stopReason = "request_failed";
@@ -678,10 +680,11 @@ export function createMoneyUdnSearchTool({
             : undefined;
           const retryWithoutDates =
             stopReason === "date_filter_unverified" &&
+            robots !== undefined &&
             robotsAllows(robots, unrestrictedUrl, userAgent);
           const diagnostic: SearchDiagnostic = {
-            stage: "station_search",
-            url: queryUrl.href,
+            stage: blockedUrl ? "robots" : "station_search",
+            url: blockedUrl ?? queryUrl.href,
             selector:
               "section.listPage__searchResults li.story-headline-wrapper",
             matchedElements: pages.reduce(

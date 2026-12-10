@@ -1,6 +1,24 @@
 import type { SearchDiagnostic } from "../../search.ts";
 import { waitBeforeRequest } from "../request-delay.ts";
 
+export function mediaArticleUrl(
+  href: string | undefined,
+  base: URL,
+): URL | null {
+  if (!href?.trim() || href.trim().startsWith("#")) return null;
+  const url = URL.parse(href, base);
+  if (
+    !url ||
+    !["http:", "https:"].includes(url.protocol) ||
+    url.host !== base.host ||
+    url.username ||
+    url.password
+  )
+    return null;
+  url.hash = "";
+  return url;
+}
+
 export function mediaErrorMessage(error: unknown): string {
   return (error instanceof Error ? error.message : String(error))
     .split("\n", 1)[0]!

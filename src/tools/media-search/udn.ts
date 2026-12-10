@@ -15,7 +15,8 @@ import {
 import { waitBeforeRequest } from "../request-delay.ts";
 import { verifySiteSearchArticles } from "./article-fallback.ts";
 import type { SiteSearchTool } from "../site-search.ts";
-import { readRobots, robotsAllows } from "../robots.ts";
+import { readRobots, robotsAllows, robotsAllowsInScope } from "../robots.ts";
+import { mediaArticleUrl } from "./media-request.ts";
 import {
   openUdnBrowserSession,
   type BrowserLoadResult,
@@ -64,28 +65,6 @@ interface PendingKeyword {
   confirmedPaths?: Set<string>;
 }
 
-function canonicalArticleUrl(
-  href: string | undefined,
-  base: URL,
-): string | null {
-  if (!href?.trim() || href.trim().startsWith("#")) return null;
-  try {
-    const url = new URL(href, base);
-    if (
-      (url.protocol !== "http:" && url.protocol !== "https:") ||
-      url.host !== UDN_HOST ||
-      url.username ||
-      url.password
-    ) {
-      return null;
-    }
-    url.hash = "";
-    return url.href;
-  } catch {
-    return null;
-  }
-}
-
 function articlePath(url: URL): string {
   return url.pathname.replace(/\/$/, "");
 }
@@ -100,9 +79,8 @@ function publicationDate(value: string): { date: string | null; raw: string } {
 
 function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
   const $ = load(html);
-  const seen = new Set<string>();
   const visibleArticleUrls = new Set<string>();
-  const articles: ParsedArticle[] = [];
+  const articles = new Map<string, ParsedArticle>();
   const resultLinks = $(".story-list__text a[href]");
   resultLinks.each((_, element) => {
     const anchor = $(element);
@@ -126,11 +104,10 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
     // Keep the headline link so the thumbnail cannot consume URL deduplication.
     if (!title) return;
     visibleArticleUrls.add(candidate.href);
-    const url = canonicalArticleUrl(anchor.attr("href"), pageUrl);
+    const url = mediaArticleUrl(anchor.attr("href"), pageUrl);
     if (!url) return;
-    const path = articlePath(new URL(url));
-    if (seen.has(path)) return;
-    seen.add(path);
+    const path = articlePath(url);
+    if (articles.get(path)?.date) return;
     let container = anchor.closest(
       "article, li, .story-list__text, .story-list",
     );
@@ -145,12 +122,14 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
     // navigation text and mislabel it as the article's raw date.
     const rawDate = time.text().trim() || time.attr("datetime") || "";
     const parsedDate = publicationDate(rawDate);
-    articles.push({
-      title,
-      url,
-      date: parsedDate.date,
-      rawDate: parsedDate.raw,
-    });
+    if (parsedDate.date || !articles.has(path)) {
+      articles.set(path, {
+        title,
+        url: url.href,
+        date: parsedDate.date,
+        rawDate: parsedDate.raw,
+      });
+    }
   });
   const pageText = $("body").text().replace(/\s+/g, " ");
   const resultCountMatch = html.match(/(?:共(?:有)?|找到)?\s*([\d,]+)\s*筆/);
@@ -170,9 +149,9 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
   const needsContinuation =
     explicitContinuation ||
     (resultCount !== null && visibleArticleUrls.size < resultCount) ||
-    (!empty && resultCount === null);
+    (!empty && resultCount === null && visibleArticleUrls.size > 0);
   return {
-    articles,
+    articles: [...articles.values()],
     empty: empty || resultCount === 0,
     needsContinuation,
     resultCount,
@@ -379,7 +358,10 @@ export function createUdnSearchTool({
         for (const [index, { keyword, topicIds }] of allKeywords.entries()) {
           const url = searchUrl(keyword);
           if (!robotsAllows(robots, url, userAgent)) {
-            if (allKeywords.length > 1) {
+            if (
+              allKeywords.length > 1 &&
+              !robotsAllowsInScope(robots, new URL(UDN_SEARCH_URL), userAgent)
+            ) {
               save({
                 items: [],
                 followUps: [
@@ -420,7 +402,7 @@ export function createUdnSearchTool({
             if (!response.ok) {
               const diagnostic = responseDiagnostic(url, response, text);
               const refreshed = await refreshRobots(sendRequest, userAgent);
-              if (!refreshed.text) {
+              if (refreshed.text === undefined) {
                 save(
                   keywordEvidence(
                     keyword,
@@ -443,7 +425,14 @@ export function createUdnSearchTool({
               }
               robots = refreshed.text;
               if (!robotsAllows(robots, url, userAgent)) {
-                if (allKeywords.length > 1) {
+                if (
+                  allKeywords.length > 1 &&
+                  !robotsAllowsInScope(
+                    robots,
+                    new URL(UDN_SEARCH_URL),
+                    userAgent,
+                  )
+                ) {
                   save(
                     keywordEvidence(
                       keyword,
@@ -545,6 +534,7 @@ export function createUdnSearchTool({
                   progress
                     ? (message) => progress(`${keywordLabel}，${message}`)
                     : undefined,
+                  (target) => robotsAllows(robots, target, userAgent),
                 );
                 parsed = parseSearchPage(browserResult.html, url);
                 browserExhausted = browserResult.exhausted;
@@ -635,7 +625,7 @@ export function createUdnSearchTool({
               );
             }
             const reason =
-              parsed.needsContinuation && !browserExhausted
+              browserAttempted && !browserExhausted
                 ? `瀏覽器載入後仍無法確認完整結果。${browserFailure ? ` ${browserFailure}` : " 搜尋清單仍有續載結果。"}`
                 : !parsed.articles.length && !parsed.empty
                   ? "站內搜尋回應沒有可辨識的結果清單。"
@@ -671,7 +661,7 @@ export function createUdnSearchTool({
               .split("\n", 1)[0]
               ?.slice(0, 300);
             const refreshed = await refreshRobots(sendRequest, userAgent);
-            if (!refreshed.text) {
+            if (refreshed.text === undefined) {
               save(
                 keywordEvidence(
                   keyword,
@@ -700,7 +690,10 @@ export function createUdnSearchTool({
             }
             robots = refreshed.text;
             if (!robotsAllows(robots, url, userAgent)) {
-              if (allKeywords.length > 1) {
+              if (
+                allKeywords.length > 1 &&
+                !robotsAllowsInScope(robots, new URL(UDN_SEARCH_URL), userAgent)
+              ) {
                 save({
                   items: [],
                   followUps: [
