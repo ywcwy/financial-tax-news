@@ -25,6 +25,7 @@ const dateInTaipei = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Taipei",
 });
 const maxPages = 20;
+const automatedAccessBlocked = "工商時報明確封鎖自動化存取。";
 
 interface CteeOptions {
   request?: typeof fetch;
@@ -196,6 +197,7 @@ export function createCteeSource({
         })[] = [];
         let robots: string | undefined;
         let rulesError: string | undefined;
+        let networkBlocked = false;
         const refreshRules = async () => {
           try {
             robots = await readRules();
@@ -226,6 +228,11 @@ export function createCteeSource({
           let unrecognizedRows = 0;
           let current: URL | null = url;
           while (current) {
+            if (networkBlocked) {
+              reason = automatedAccessBlocked;
+              diagnostic = { stage: "station_search", url: current.href };
+              break;
+            }
             if (
               robots === undefined ||
               !robotsAllows(robots, current, userAgent)
@@ -250,7 +257,14 @@ export function createCteeSource({
                 "station_search",
               );
               diagnostic = page.diagnostic;
-              if (!page.response.ok) {
+              if (
+                page.response.status === 403 &&
+                page.text.includes("工商時報已停止您訪問本網站") &&
+                page.text.includes("未經認證之機器人")
+              ) {
+                networkBlocked = true;
+                reason = `站內搜尋回傳 HTTP 403。${automatedAccessBlocked}`;
+              } else if (!page.response.ok) {
                 reason = `站內搜尋回傳 HTTP ${page.response.status}。`;
               } else if (
                 page.response.redirected ||
@@ -356,8 +370,9 @@ export function createCteeSource({
         }
 
         const approvedKeywords = new Set(fallbackKeywords);
-        const selected =
-          pending.length <= 1 && !fallbackKeywords
+        const selected = networkBlocked
+          ? []
+          : pending.length <= 1 && !fallbackKeywords
             ? pending
             : pending.filter(({ keyword }) => approvedKeywords.has(keyword));
         const deferred = pending.filter((entry) => !selected.includes(entry));
@@ -440,7 +455,9 @@ export function createCteeSource({
               ]),
               followUp(
                 "全部關鍵字",
-                `${deferred.length} 個關鍵字需要補查；大量 site: 補查前須由使用者決定。`,
+                networkBlocked
+                  ? `${automatedAccessBlocked}${deferred.length} 個關鍵字待補查，原文驗證已停止。`
+                  : `${deferred.length} 個關鍵字需要補查；大量 site: 補查前須由使用者決定。`,
               ),
             ],
           });

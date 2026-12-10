@@ -326,3 +326,48 @@ test("stops requesting fallback articles when the robots recheck is unavailable"
     result.followUps.some(({ detail }) => detail.includes("robots.txt 失敗")),
   );
 });
+
+test("stops CTEE collection after an explicit automated-access block", async () => {
+  const requests: string[] = [];
+  const result = await search({
+    topics: [{ id: "tax", name: "稅務", keywords: ["跨境", "所得稅"] }],
+    fallbackKeywords: ["跨境", "所得稅"],
+    request: async (input) => {
+      const path = decodeURIComponent(new URL(String(input)).pathname);
+      requests.push(path);
+      if (path === "/robots.txt") return new Response(robots);
+      if (path === "/search/跨境") {
+        return new Response(
+          `<body><div class="note">
+          <h1>工商時報已停止您訪問本網站</h1>
+          <p>對於使用未經認證之機器人、爬蟲程式等非自然人為訪問行為，給予停止訪問的權限。</p>
+        </div></body>`,
+          { status: 403 },
+        );
+      }
+      assert.fail(`unexpected CTEE request: ${path}`);
+    },
+    siteSearch: {
+      async search() {
+        assert.fail(
+          "the site explicitly blocked the network from verifying articles",
+        );
+      },
+    },
+  });
+  assert.deepEqual(requests, ["/robots.txt", "/search/跨境", "/robots.txt"]);
+  assert.equal(result.outcome.status, "partial");
+  assert.deepEqual(
+    result.keywordSearches.map(({ keyword, collectionMethod }) => [
+      keyword,
+      collectionMethod,
+    ]),
+    [
+      ["跨境", "station_search"],
+      ["所得稅", "not_run"],
+    ],
+  );
+  assert.ok(
+    result.followUps.every(({ detail }) => detail.includes("自動化存取")),
+  );
+});
