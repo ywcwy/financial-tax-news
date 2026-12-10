@@ -1,4 +1,5 @@
 import { createUdnSource } from "./tools/media-search/udn.ts";
+import { createMoneyUdnSource } from "./tools/media-search/money-udn.ts";
 
 export const mediaSearchProfiles = [
   {
@@ -6,7 +7,7 @@ export const mediaSearchProfiles = [
     domain: "tax",
     name: "財稅媒體",
     timeZone: "Asia/Taipei",
-    sources: [createUdnSource()],
+    sources: [createUdnSource(), createMoneyUdnSource()],
   },
 ] as const;
 

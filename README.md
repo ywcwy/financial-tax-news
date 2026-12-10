@@ -18,10 +18,10 @@ npm start
 CLI 預設搜尋目前設定中的所有來源。時間窗包含起訖兩日，台灣財稅設定使用 `Asia/Taipei`。
 
 ```sh
-npm run search -- --start 2026-12-02 --end 2026-12-08 --output output
+npm run search -- --start 2026-12-02 --end 2026-12-08
 ```
 
-媒體搜尋使用獨立設定與輸出目錄，目前支援聯合新聞網。每次搜尋會查全部主題的唯一關鍵字；預設輸出到 `output/media`。
+媒體搜尋使用獨立設定，目前支援聯合新聞網和經濟日報。每次搜尋會逐來源查全部主題的唯一關鍵字。可用 `--source udn-news` 或 `--source money-udn-news` 選取單一媒體來源。
 
 ```sh
 npm run search:media -- --start 2026-12-02 --end 2026-12-08
@@ -33,14 +33,22 @@ npm run search:media -- --start 2026-12-02 --end 2026-12-08
 npx playwright install chromium
 ```
 
-當 UDN 初始 HTML 顯示需要續載時，程式會用 Chromium 開啟同一搜尋網址，依序捲動或操作「載入更多」，載至發布日期早於時間窗起日、頁面不再載入結果，或達到安全上限。每次 UDN 請求及續載操作之間隨機等待 1–3 秒。若瀏覽器無法確認結果完整性，`site:` 補查需由可替換的網路搜尋工具提供；目前尚未設定供應者，因此會回報待補查，不會假稱已完成。大量補查前會停止並等待使用者決定。
+當 UDN 初始 HTML 顯示需要續載時，程式會用 Chromium 開啟同一搜尋網址，依序捲動或操作「載入更多」，載至發布日期早於時間窗起日、頁面不再載入結果，或達到安全上限。經濟日報使用站內分頁網址逐頁讀取，不使用站內「一週內」篩選，並以每篇文章的刊登日期篩選；同一關鍵字分頁間依文章路徑去重。兩家媒體每次 HTTP 請求、瀏覽器操作或 `site:` 查詢之間均隨機等待 1–3 秒。`site:` 補查需由可替換的網路搜尋工具提供；目前 CLI 尚未設定供應者，因此會回報待補查，不會假稱已完成。大量補查前會停止並等待使用者決定。
 
 輸出目錄包含 `search-report.md`、`search-results.json` 和保存搜尋紀錄的 `search.sqlite`。結束碼 `0` 表示所有選定來源都完成，`2` 表示部分完成，`1` 表示指令或輸出錯誤。
+
+預設目錄為 `output/official` 和 `output/media`。只選部分來源時，依搜尋設定的來源順序用 ID 建立子目錄，多個 ID 以 `+` 相連，例如 `output/official/mof-news+mof-law` 和 `output/media/money-udn-news`。可用 `--output` 覆寫目錄。
+
+CLI 會在終端機即時顯示搜尋來源、目前處理的關鍵字或頁碼，以及各來源的完成狀態。透過 HTTP 提交搜尋時，進度會出現在伺服器的 console。
+
+政府來源逐頁依序讀取，每次請求前隨機等待 1–3 秒。
+
+經濟日報會先用站內搜尋的「指定期間」查詢，再逐筆比對刊登日期。若回應出現窗外文章，或頁碼與筆數不一致，會改以不限期間查詢。
 
 用 `--source mof-news` 只查財政部本部新聞，或用 `--source mof-law` 只查財政部法規最新訊息。用 `npm run search -- --help` 查看所有來源 ID。可重複傳入 `--source` 選取多個來源，例如 `--source mof-news --source mof-law`。來源依搜尋目錄的順序執行。
 
 ```sh
-npm run search -- --source mof-law --start 2026-11-21 --end 2026-11-27 --output output/mof-law
+npm run search -- --source mof-law --start 2026-11-21 --end 2026-11-27
 ```
 
 法規共用系統以列表「資料日期」篩選，銀行局金融法規使用列表「發文日期」。搜尋結果保留民國日期原文。財政部與金管會法規共用系統的「最新訊息」只提供近三個月資料。若讀到末頁卻未跨過起日，報告標示部分完成，提醒另行補查。
@@ -64,7 +72,11 @@ curl -i http://127.0.0.1:3000/search-runs \
 
 搜尋完成（`complete`）或部分完成（`partial`）時，可下載兩份輸出。等待輸出期間，下載回傳 `409`。服務目前同時執行一筆搜尋，忙碌時的新建請求也會回傳 `409`。服務重啟時，會依當次選定來源和已儲存的結果重建輸出。中斷或尚未開始的來源會列入待補查。
 
-JSON 的 `items` 包含各來源的搜尋結果，每筆保有發布者 `publisher`、來源和日期依據。舊的 `announcements` 欄位仍提供政府來源結果，供既有讀取端使用。
+JSON 的 `items` 包含各來源的搜尋結果，每筆保有發布者 `publisher`、來源和日期依據。`keywordSearches` 記錄媒體關鍵字的查詢過程。`announcements` 保留官方結果的相容格式。這些欄位固定輸出陣列，沒有對應資料時為空陣列。`source` 在單一來源時提供來源摘要，多來源時為 `null`。
+
+官方列表的 `sources[].pages` 記錄要求頁碼、回傳頁碼與實際讀到的筆數。網站有提供時，也記錄網站公布的總頁數 `reportedLastPage` 和總筆數 `reportedTotal`。
+
+`completedKeywords` 列出本次已完成的媒體搜尋關鍵字，每筆包含 `sourceId` 和 `keyword`。確認涵蓋時間窗後，即使找到零筆也會列入。沒有已完成的關鍵字時，欄位為空陣列。
 
 CLI 與 HTTP 共用[搜尋執行模組](src/search-runs.ts)，由該模組依[搜尋目錄](src/search-catalog.ts)選擇工具、依序執行並彙整結果。`npm run check` 執行型別與格式檢查，`npm test` 執行離線測試。
 

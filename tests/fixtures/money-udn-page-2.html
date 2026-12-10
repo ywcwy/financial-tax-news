@@ -1,0 +1,1137 @@
+<!doctype html>
+<html>
+  <body>
+    <section
+      class="listPage__searchResults"
+      data-page="2"
+      data-finalpage="23"
+      style="position: relative"
+    >
+      <div class="search-nav-wrapper">
+        <div class="search__group">
+          <div class="search-filter search-filter--type">
+            <input
+              class="search-filter__input"
+              type="checkbox"
+              id="typeDropDown"
+            />
+            <label class="search-filter__label" for="typeDropDown"
+              ><span>標題</span><i class="i-arrow5-down"></i>
+              <div class="search-filter__new-icon">
+                <img
+                  src="https://money.udn.com/static/img/industryIndex-new-text01.svg"
+                  alt="new-icon"
+                />
+              </div>
+            </label>
+            <form class="search-filter__list">
+              <div class="search-filter__item">
+                <input
+                  type="radio"
+                  id="title"
+                  name="type"
+                  value="title"
+                  data-value="標題"
+                  checked=""
+                />
+                <label for="title">標題</label>
+              </div>
+              <div class="search-filter__item">
+                <input
+                  type="radio"
+                  id="content"
+                  name="type"
+                  value="content"
+                  data-value="全文"
+                />
+                <label for="content">全文</label>
+              </div>
+            </form>
+          </div>
+          <form
+            class="search__form"
+            name="search_page__form"
+            onsubmit="return false;"
+          >
+            <input
+              type="text"
+              placeholder="輸入關鍵字"
+              class="search__input"
+              name="q"
+              value="遺產稅"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
+            />
+          </form>
+          <a href="#" class="search__btn">
+            <i class="i-money-search"></i>
+          </a>
+        </div>
+        <a class="search-demo-link" href="#">搜尋範例</a>
+        <!-- 搜尋提示 start -->
+        <div class="search-hint">
+          <div class="search-hint__section">
+            <div class="search-hint__header">
+              <h3 class="search-hint__title">熱門關鍵字</h3>
+            </div>
+            <div class="search-hint__list">
+              <a
+                href="/search/result/1001/台指期?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >台指期</a
+              >
+              <a
+                href="/search/result/1001/PCB?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >PCB</a
+              >
+              <a
+                href="/search/result/1001/聯發科?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >聯發科</a
+              >
+              <a
+                href="/search/result/1001/整理包?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >整理包</a
+              >
+              <a
+                href="/search/result/1001/日圓?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >日圓</a
+              >
+              <a
+                href="/search/result/1001/升息?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >升息</a
+              >
+            </div>
+          </div>
+          <div class="search-hint__section search-hint__recent">
+            <h3 class="search-hint__title">最近搜尋</h3>
+            <button type="button" class="search-hint__action">刪除全部</button>
+          </div>
+          <div class="search-hint__history-list" style="display: none">
+            <!-- 歷史記錄將由 JS 動態渲染 -->
+          </div>
+          <div class="search-hint__empty" style="display: block">
+            目前無搜尋
+          </div>
+        </div>
+        <!-- 搜尋提示 end -->
+      </div>
+      <div class="results-hint_text">
+        <div class="results-total">
+          共找到<span class="results-total__number">454</span>筆
+        </div>
+      </div>
+      <!-- nstock company info start -->
+      <!-- nstock company info end -->
+      <div class="search-filter-group">
+        <div class="search-filter search-filter--range">
+          <input
+            class="search-filter__input"
+            type="checkbox"
+            id="rangeDropDown"
+          />
+          <label class="search-filter__label" for="rangeDropDown"
+            ><span>不限時間</span><i class="i-arrow5-down"></i
+          ></label>
+          <form class="search-filter__list">
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="none"
+                name="range"
+                value="none"
+                data-value="不限時間"
+                checked=""
+              />
+              <label for="none">不限時間</label>
+              <label for="none" id="clearAllBtn">清除條件</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="day"
+                name="range"
+                value="day"
+                data-value="1日內"
+              />
+              <label for="day">1日內</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="week"
+                name="range"
+                value="week"
+                data-value="1周內"
+              />
+              <label for="week">1周內</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="month"
+                name="range"
+                value="month"
+                data-value="1月內"
+              />
+              <label for="month">1月內</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="year"
+                name="range"
+                value="year"
+                data-value="1年內"
+              />
+              <label for="year">1年內</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="pick"
+                name="range"
+                value="pick"
+                data-value="指定期間"
+              />
+              <label for="pick">指定期間</label>
+              <div class="date-picker-group">
+                <input type="date" name="filter-start" />
+                <span>至</span>
+                <input type="date" name="filter-end" />
+              </div>
+            </div>
+          </form>
+        </div>
+        <div class="search-filter search-filter--sort">
+          <input
+            class="search-filter__input"
+            type="checkbox"
+            id="sortDropDown"
+          />
+          <label class="search-filter__label" for="sortDropDown"
+            ><span>由新至舊</span><i class="i-arrow5-down"></i
+          ></label>
+          <form class="search-filter__list">
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="desc"
+                name="sort"
+                value="desc"
+                data-value="由新至舊"
+                checked=""
+              />
+              <label for="desc">由新至舊</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="asc"
+                name="sort"
+                value="asc"
+                data-value="由舊至新"
+              />
+              <label for="asc">由舊至新</label>
+            </div>
+          </form>
+        </div>
+      </div>
+      <!-- loading -->
+      <div class="search-loading loading">
+        <div class="loading__wrapper">
+          <i class="i-spin6 animate-spin"></i>
+          Loading...
+        </div>
+      </div>
+      <ul class="story-list-holder">
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/5636/9909359?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="證基會資產管理論壇 聚焦亞資中心立足臺灣共創發展"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/29/35565583.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/5636/9909359?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="證基會資產管理論壇 聚焦亞資中心立足臺灣共創發展"
+            >
+              <h3 class="story__headline">
+                證基會資產管理論壇 聚焦亞資中心立足臺灣共創發展
+              </h3>
+              <p class="story__text">
+                前言：在金管會指導下，證基會11月26日舉辦2026資產管理前瞻系列論壇，以「創新制度提升服務量能，亞資中心立足臺灣共創發展」為題，邀集產官學專家發表四場專題演講，共同探討如何在兼顧監理、安全與創新下，提升臺灣金融國際競爭力。
+                主辦單位證期會董事長張振山於開場致詞時表示，金管會積極推動亞資中心政策，以「留財引資、支持產業發展」為核心，依循「二年有感、四年有變、六年有成」的推動目標，在兼顧市場安全與發展下，已完成52項法規調適，資產管理規模成長至12.87兆元，達成2年預期增加4兆元的目標；在五大計畫及16項策略推動下，專區目前已有62家金融機構進駐，打造具臺灣特色的資產管理生態系。證基會未來將持續推動產業交流，凝聚各界能量，期盼與會者收穫滿滿。
+                「科技島」邁向「資本島」 臺資產管理規模達23.7兆
+                金管會副主委陳彥良受邀致詞表示，
+                金管會自2024年9月推動「亞洲資產管理中心」，結合半導體與AI實力及金融優勢，引領台灣從「科技島」邁向「資本島」，吸引國內外資金投入實體產業，帶動就業與經濟成長。
+                具體成果方面，台灣金融業資產管理規模達23.7兆元、ETF規模11.6兆元，躍居亞太
+              </p>
+              <time>2026-11-30 10:04</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9905993?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="老爸過世後存款只剩56萬元 子女想拿股票抵繳390萬元稅款為何不行？"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/27/35559978.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9905993?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="老爸過世後存款只剩56萬元 子女想拿股票抵繳390萬元稅款為何不行？"
+            >
+              <h3 class="story__headline">
+                老爸過世後存款只剩56萬元 子女想拿股票抵繳390萬元稅款為何不行？
+              </h3>
+              <p class="story__text">
+                父親過世後留下存款和股票，兩名未成年子女主張，存款在支付生活、教育費及家屬所稱的父親生前借款後，只剩約56萬元，因而申請用父親留下的2,133股富邦媒（8454）股票，抵繳近390萬元的遺產稅及利息。不過，北區國稅局審核後，卻認定遺產仍有約467萬元可供繳稅，究竟為何雙方對可用現金的認定相差400萬元這麼多？
+              </p>
+              <time>2026-11-27 15:29</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9903788?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="媽媽生前給的2千萬元 他想用遺產繳400萬贈與稅為何遭駁回？"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/26/35556524.png&amp;M=2&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9903788?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="媽媽生前給的2千萬元 他想用遺產繳400萬贈與稅為何遭駁回？"
+            >
+              <h3 class="story__headline">
+                媽媽生前給的2千萬元 他想用遺產繳400萬贈與稅為何遭駁回？
+              </h3>
+              <p class="story__text">
+                母親生前給一名子女2,000萬元，卻未申報贈與稅。國稅局在母親過世後查出這筆贈與，向這名子女補徵400萬元。當事人主張，母親留下的遺產足以繳稅，應先用遺產支付。若照此做法，七名繼承人可分配的遺產就會少400萬元。財政部認定，母親過世時，這筆贈與稅尚未核定，依法應由收到這筆錢的子女自行繳納，因此駁回。
+              </p>
+              <time>2026-11-26 15:31</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9903725?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="老爸過世11年！女兒稱房地早在她名下 家屬仍遭補稅逾千萬元"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/26/35556407.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9903725?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="老爸過世11年！女兒稱房地早在她名下 家屬仍遭補稅逾千萬元"
+            >
+              <h3 class="story__headline">
+                老爸過世11年！女兒稱房地早在她名下 家屬仍遭補稅逾千萬元
+              </h3>
+              <p class="story__text">
+                父母生前把房地登記在子女名下，過世後是否還要計入遺產，要看當初有沒有真的把房地交給子女，以及後續由誰管理、使用和決定如何處分。就有一名爸爸生前將雙北多筆房地登記在子女名下，法院認定是借名登記，導致他過世11年後，家屬遭補徵約1,891萬元遺產稅。
+              </p>
+              <time>2026-11-26 15:09</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/11799/9902642?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="衛山資產攜手DAMAC辦說明會　尋找資產配置杜拜新契機"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/26/35554554.jpg&amp;M=1&amp;s=Y&amp;x=166&amp;y=24&amp;sw=956&amp;sh=637&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/11799/9902642?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="衛山資產攜手DAMAC辦說明會　尋找資產配置杜拜新契機"
+            >
+              <h3 class="story__headline">
+                衛山資產攜手DAMAC辦說明會　尋找資產配置杜拜新契機
+              </h3>
+              <p class="story__text">
+                衛山資產管理公司日前攜手杜拜知名地產開發商達馬克（DAMAC
+                Properties）在台灣舉辦杜拜房產投資說明會，特別專訪DAMAC地產集團副總裁郭建成，解析杜拜房市趨勢與國際資金動向，同步推出Sorrento、Chelsea及Damac
+                Islands 2三大建案。
+              </p>
+              <time>2026-11-26 10:07</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/124067/9901763?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="遺囑執行人是什麼？房子留給孫子、看護，遺贈登記流程一次看"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://udn.com/upf/2017_news/noimg_cid1001_5.jpg&amp;w=480"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/124067/9901763?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="遺囑執行人是什麼？房子留給孫子、看護，遺贈登記流程一次看"
+            >
+              <h3 class="story__headline">
+                遺囑執行人是什麼？房子留給孫子、看護，遺贈登記流程一次看
+              </h3>
+              <p class="story__text">
+                圖／政道代書提供很多長輩以為遺囑寫好、簽了名就結束了。其實遺囑只說了「要怎麼分」，還要有人在立遺囑人過世後把它做出來：申報遺產稅、辦理繼承登記、把房子過到指定的人名下。遺囑執行人是什麼？就是負責把這些事做完的人。自民國84年執業至今的政道代書，將地政士本業延伸到遺囑執行人與遺贈登記，從立遺囑時的財產盤點與稅務試算，到過世後的申報與登記一路承接。圖／政道代書提供遺囑沒有執行人，最常卡在這三個地方第一：沒有人有立場出面。遺囑寫「房子給小兒子、存款給女兒」，但申報與登記總得有人去辦。分得少的不想動，分得多的出面又被懷疑是為了自己，誰出面都有人不服。第二：遺贈卡在繼承人手上，這是實務上最常見的死結。遺囑若把房子留給孫子、媳婦或照顧多年的看護這類非繼承人，依土地登記規則第123條，原則上要先辦繼承登記，再由繼承人會同受遺贈人辦理遺贈登記，等於要等繼承人點頭。但遺囑若有指定遺囑執行人，辦畢執行人登記與繼承登記後，就由遺囑執行人會同受遺贈人申請遺贈登記，不必經過繼承人同意。要注意的是，受遺贈人若是外籍看護，須先確認國籍：依土地法第18條平等互惠原則，印尼、越南籍目前無法登記取得我國不動產，菲律賓、泰
+              </p>
+              <time>2026-11-25 18:01</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/11994/9901576?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／媳婦獨力養大孫子 公公贈地1,200萬 為何不能列入遺產？"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/25/35553034.png&amp;M=1&amp;wm=5_ai_wm1.png&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/11994/9901576?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／媳婦獨力養大孫子 公公贈地1,200萬 為何不能列入遺產？"
+            >
+              <h3 class="story__headline">
+                稅稅唸學堂／媳婦獨力養大孫子 公公贈地1,200萬 為何不能列入遺產？
+              </h3>
+              <p class="story__text">
+                沈老先生（化名）的二兒子英年早逝，老二媳婦美娟（化名）獨力扶養孫子成人，沈老先生過世前贈與美娟一塊地。遺產稅申報納入這塊地為擬制遺產，同時列報沈老先生繳的95.6萬元贈與稅、美娟繳的300萬元土地增值稅抵稅。高雄國稅局核查時剔除。
+              </p>
+              <time>2026-11-25 17:04</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9901062?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="繼承公設保留地卻要繳千萬<u>遺產稅</u> 跟媽媽生前這安排有關"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/25/35552060.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9901062?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="繼承公設保留地卻要繳千萬<u>遺產稅</u> 跟媽媽生前這安排有關"
+            >
+              <h3 class="story__headline">
+                繼承公設保留地卻要繳千萬<u>遺產稅</u> 跟媽媽生前這安排有關
+              </h3>
+              <p class="story__text">
+                公共設施保留地交付信託，繼承時未必能享遺產稅優惠。就有一名媽媽阿好（化名）生前將土地交付銀行辦理自益信託，過世時信託仍存續，家屬繼承的是她尚未領取的「信託利益權利」，而非土地本身，因此不能適用公設保留地免徵遺產稅規定。
+              </p>
+              <time>2026-11-25 13:54</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9900970?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="爸爸農地借921災民住貨櫃屋 子女繼承為何無法免稅？"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/25/35551875.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9900970?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="爸爸農地借921災民住貨櫃屋 子女繼承為何無法免稅？"
+            >
+              <h3 class="story__headline">
+                爸爸農地借921災民住貨櫃屋 子女繼承為何無法免稅？
+              </h3>
+              <p class="story__text">
+                繼承農地卻未必能享遺產稅優惠，就有家屬主張，父親留下的部分農地遭他人蓋房，另有土地曾無償提供921震災災民放置貨櫃屋，不應因此失去免稅資格，因而對國稅局未准認列農業用地扣除額提起訴願。
+              </p>
+              <time>2026-11-25 13:26</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/11994/9899496?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／遺產官司打完之後 務必把握補報期限"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/08/20/35246209.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1200&amp;sh=800&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/11994/9899496?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／遺產官司打完之後 務必把握補報期限"
+            >
+              <h3 class="story__headline">
+                稅稅唸學堂／遺產官司打完之後 務必把握補報期限
+              </h3>
+              <p class="story__text">
+                遺產稅已經申報，過了20年，怎麼還會收到補稅單？若遺產涉及借名登記，直到民事官司確定才釐清歸屬，核課期間就不能只從死亡時間判斷，有一件訴願案中，父親過世逾20年，家屬仍收到約2,585萬元稅單，儘管向財政部主張，案件早已超過補稅期限，最後還是遭到駁回。
+              </p>
+              <time>2026-11-25 01:38</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9897051?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="繼承海外遺產 四個注意"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/24/35546692.jpg&amp;M=1&amp;x=&amp;y=&amp;sw=&amp;sh=&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9897051?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="繼承海外遺產 四個注意"
+            >
+              <h3 class="story__headline">繼承海外遺產 四個注意</h3>
+              <p class="story__text">
+                經常居住在台灣的我國國民去世後，海外財產也要併入遺產總額，在台灣申報遺產稅。財政部台北國稅局表示，海外遺產即使已在當地繳納遺產稅，仍須列入申報，再憑當地稅務機關核發的納稅憑證扣抵。
+              </p>
+              <time>2026-11-24 02:03</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/123398/9897251?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="黃仁勳夫婦握逾8.7億股輝達　華爾街日報揭節稅布局"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://udn.com/upf/2017_news/noimg_cid1001_3.jpg&amp;w=480"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/123398/9897251?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="黃仁勳夫婦握逾8.7億股輝達　華爾街日報揭節稅布局"
+            >
+              <h3 class="story__headline">
+                黃仁勳夫婦握逾8.7億股輝達　華爾街日報揭節稅布局
+              </h3>
+              <p class="story__text">
+                華爾街日報披露，輝達自執行長黃仁勳請辭以來股價暴跌28%，不過黃仁勳夫婦手握逾8.7億股輝達，價值超過1090億美元，兩...
+              </p>
+              <time>2026-11-23 22:01</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/123398/9896111?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="黃仁勳夫婦握8.7億股輝達！低調妻扮關鍵角色 節稅手法曝光"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/23/35544713.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/123398/9896111?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="黃仁勳夫婦握8.7億股輝達！低調妻扮關鍵角色 節稅手法曝光"
+            >
+              <h3 class="story__headline">
+                黃仁勳夫婦握8.7億股輝達！低調妻扮關鍵角色 節稅手法曝光
+              </h3>
+              <p class="story__text">
+                華爾街日報22日報導，輝達創辦人黃仁勳因婚外情曝光而下台後，股價重挫28%，讓他與妻子洛莉的財富蒸發數十億美元，但夫妻倆仍透過信託、公司及慈善基金會等管道，直接或間接控制約8.7億股輝達股票，近期市值超過1090億美元（約新台幣3.4兆元）。調查發現，向來低調的洛莉其實是這個龐大家族財富帝國的核心人物，夫妻倆早在輝達創立2年後，就開始規畫如何將財富傳給下一代，並趁股票大漲前提前安排，減少未來可能產生的鉅額稅負。
+              </p>
+              <time>2026-11-23 12:31</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/7307/9894827?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="今年稅收會超徵嗎？證交稅只達預算8成 台股年底走勢成關鍵"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/22/35542520.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/7307/9894827?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="今年稅收會超徵嗎？證交稅只達預算8成 台股年底走勢成關鍵"
+            >
+              <h3 class="story__headline">
+                今年稅收會超徵嗎？證交稅只達預算8成 台股年底走勢成關鍵
+              </h3>
+              <p class="story__text">
+                今年稅收能否順利達標，證券交易稅成為最大變數。財政部長莊翠雲坦言，今年證交稅預算目標是以股市日均成交量1.3兆元估算，但目前日均量僅約1.1兆元，與預算編列基礎仍有落差，估計全年中央政府實徵淨額與目標預算數之間，誤差將落在正負2％範圍內。
+              </p>
+              <time>2026-11-22 18:12</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/122337/9890156?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="北京瞭望／推動<u>遺產稅</u>立法 吹皺一池冬水"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/16/35523444.png&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/122337/9890156?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="北京瞭望／推動<u>遺產稅</u>立法 吹皺一池冬水"
+            >
+              <h3 class="story__headline">
+                北京瞭望／推動<u>遺產稅</u>立法 吹皺一池冬水
+              </h3>
+              <p class="story__text">
+                中國大陸大事連連，但牽動成千上萬人心的是遺產稅三個字。自人大財經委副主任郭樹清再提遺產稅立法以來，大陸各個界別議論滿天飛，成千上萬民眾豎起耳朵，
+                中國經濟和社會一池冬水，就此被吹皺。
+              </p>
+              <time>2026-11-20 02:31</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9887007?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="老爸早在20年前過世 家屬為何收到逾2千萬元稅單？"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/18/35530451.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9887007?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="老爸早在20年前過世 家屬為何收到逾2千萬元稅單？"
+            >
+              <h3 class="story__headline">
+                老爸早在20年前過世 家屬為何收到逾2千萬元稅單？
+              </h3>
+              <p class="story__text">
+                父親過世逾20年，家屬早已申報遺產稅，為何又收到一張約2,585萬元的稅單？這筆補稅牽涉台北市兩處借名登記的房地，家屬不服，主張早就過了國稅局能補稅的期限，財政部仍駁回。
+              </p>
+              <time>2026-11-18 17:07</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/11994/9885746?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／太太、大兒子拿了土地抛棄繼承 還甩鍋不繳擬制<u>遺產稅</u> 小女兒該擔心嗎？"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/18/35528343.png&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/11994/9885746?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／太太、大兒子拿了土地抛棄繼承 還甩鍋不繳擬制<u>遺產稅</u> 小女兒該擔心嗎？"
+            >
+              <h3 class="story__headline">
+                稅稅唸學堂／太太、大兒子拿了土地抛棄繼承 還甩鍋不繳擬制<u
+                  >遺產稅</u
+                >
+                小女兒該擔心嗎？
+              </h3>
+              <p class="story__text">
+                林先生9月過世後，配偶和大兒子拋棄繼承，兩人生前分別獲贈現金、土地，繼承人僅小兒子和小女兒，遺產剩存款和股票。國稅局計算，配偶和大兒子的擬制遺產稅各逾百萬。面對兩人甩鍋不繳，國稅局會怎麼做？
+              </p>
+              <time>2026-11-18 10:22</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/11994/9885009?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／繼承農地免稅 別踩五年列管紅線"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/07/35494686.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=107&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/11994/9885009?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／繼承農地免稅 別踩五年列管紅線"
+            >
+              <h3 class="story__headline">
+                稅稅唸學堂／繼承農地免稅 別踩五年列管紅線
+              </h3>
+              <p class="story__text">
+                繼承農地獲准免徵遺產稅後，土地自繼承日起列管五年，期間須繼續作農業使用。稽徵機關對於農業使用，有非常嚴格的一條紅線，即使農地因法院拍賣而移轉，而繼承人未在國稅局指定期限內，恢復所有權登記並繼續農用，仍會被追回原先免繳的遺產稅。
+              </p>
+              <time>2026-11-18 02:11</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/5636/9883716?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="勤業眾信：連續受益人信託落實委託人意旨 實現接班、照護與節稅三贏"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/17/35525262.jpg&amp;M=1&amp;s=Y&amp;x=141&amp;y=36&amp;sw=1072&amp;sh=714&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/5636/9883716?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="勤業眾信：連續受益人信託落實委託人意旨 實現接班、照護與節稅三贏"
+            >
+              <h3 class="story__headline">
+                勤業眾信：連續受益人信託落實委託人意旨 實現接班、照護與節稅三贏
+              </h3>
+              <p class="story__text">
+                隨著家族財富傳承與跨世代資產規劃需求日益提升，金融監督管理委員會今年5月5日發布新聞稿，宣布針對「連續受益人信託」的模式要件與課稅原則達成初步共識，為推動「亞洲資產管理中心」及強化區域金融市場競爭力再添政策利多；委託人可透過信託契約預先約定不同順位受益人及受益權移轉條件，使信託利益得依約定於不同受益人間依序移轉。該新聞稿指出，委託人可安排連續順位受益人，並預先指定受益人取得及喪失受益權條件，在符合相關要件下，後順位受益人因契約條件成就而取得受益權，無涉贈與或繼承，故不發生課徵贈與稅及遺產稅問題。
+              </p>
+              <time>2026-11-17 16:11</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/5613/9881598?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="外商列報境外費用免跑駐外館處 勤業眾信籲分攤資料要留好"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/16/35522311.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/5613/9881598?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="外商列報境外費用免跑駐外館處 勤業眾信籲分攤資料要留好"
+            >
+              <h3 class="story__headline">
+                外商列報境外費用免跑駐外館處 勤業眾信籲分攤資料要留好
+              </h3>
+              <p class="story__text">
+                財政部簡化外商申報營所稅的文件驗證程序。外商在台分支機構或工程場所列報境外發生的成本、費用時，可提出由國外總公司所在地合格會計師簽證的總公司財報，免再送台灣駐外館處驗證，也可提出外國稅務機關出具的證明。勤業眾信提醒，企業仍須備妥資料，說明費用內容及分攤方式。
+              </p>
+              <time>2026-11-16 13:28</time>
+            </a>
+          </div>
+        </li>
+      </ul>
+      <!-- pagelist -->
+      <div class="story-list-footer">
+        <div class="flex-wrapper">
+          <div class="pagination">
+            <a
+              href="#"
+              class="pagination__btn pagination__btn--pre disable"
+              data-pageact="pre"
+              >上一頁</a
+            >
+            <span>第</span>
+            <details class="pagination__select">
+              <summary class="radios">
+                <div class="radios-wrapper">
+                  <!-- <input type="radio" name="item" id="item1" title="1" checked> -->
+                  <input type="radio" name="item" id="item1" title="1" />
+                  <input
+                    type="radio"
+                    name="item"
+                    id="item2"
+                    title="2"
+                    checked=""
+                  />
+                  <input type="radio" name="item" id="item3" title="3" />
+                  <input type="radio" name="item" id="item4" title="4" />
+                  <input type="radio" name="item" id="item5" title="5" />
+                  <input type="radio" name="item" id="item6" title="6" />
+                  <input type="radio" name="item" id="item7" title="7" />
+                  <input type="radio" name="item" id="item8" title="8" />
+                  <input type="radio" name="item" id="item9" title="9" />
+                  <input type="radio" name="item" id="item10" title="10" />
+                  <input type="radio" name="item" id="item11" title="11" />
+                  <input type="radio" name="item" id="item12" title="12" />
+                  <input type="radio" name="item" id="item13" title="13" />
+                  <input type="radio" name="item" id="item14" title="14" />
+                  <input type="radio" name="item" id="item15" title="15" />
+                  <input type="radio" name="item" id="item16" title="16" />
+                  <input type="radio" name="item" id="item17" title="17" />
+                  <input type="radio" name="item" id="item18" title="18" />
+                  <input type="radio" name="item" id="item19" title="19" />
+                  <input type="radio" name="item" id="item20" title="20" />
+                  <input type="radio" name="item" id="item21" title="21" />
+                  <input type="radio" name="item" id="item22" title="22" />
+                  <input type="radio" name="item" id="item23" title="23" />
+                </div>
+                <i class="i-arrow7-down"></i>
+              </summary>
+              <ul class="list">
+                <li>
+                  <label for="item1">1</label>
+                </li>
+                <li>
+                  <label for="item2">2</label>
+                </li>
+                <li>
+                  <label for="item3">3</label>
+                </li>
+                <li>
+                  <label for="item4">4</label>
+                </li>
+                <li>
+                  <label for="item5">5</label>
+                </li>
+                <li>
+                  <label for="item6">6</label>
+                </li>
+                <li>
+                  <label for="item7">7</label>
+                </li>
+                <li>
+                  <label for="item8">8</label>
+                </li>
+                <li>
+                  <label for="item9">9</label>
+                </li>
+                <li>
+                  <label for="item10">10</label>
+                </li>
+                <li>
+                  <label for="item11">11</label>
+                </li>
+                <li>
+                  <label for="item12">12</label>
+                </li>
+                <li>
+                  <label for="item13">13</label>
+                </li>
+                <li>
+                  <label for="item14">14</label>
+                </li>
+                <li>
+                  <label for="item15">15</label>
+                </li>
+                <li>
+                  <label for="item16">16</label>
+                </li>
+                <li>
+                  <label for="item17">17</label>
+                </li>
+                <li>
+                  <label for="item18">18</label>
+                </li>
+                <li>
+                  <label for="item19">19</label>
+                </li>
+                <li>
+                  <label for="item20">20</label>
+                </li>
+                <li>
+                  <label for="item21">21</label>
+                </li>
+                <li>
+                  <label for="item22">22</label>
+                </li>
+                <li>
+                  <label for="item23">23</label>
+                </li>
+              </ul>
+            </details>
+            <span>頁</span>
+            <a
+              href="#"
+              class="pagination__btn pagination__btn--next"
+              data-pageact="next"
+              >下一頁</a
+            >
+          </div>
+          <div class="subscribe">
+            <span>想查更多歷史文章（5年）？歡迎加入</span
+            ><a href="/money/order" class="subscribe__link">數位訂閱</a>
+          </div>
+        </div>
+      </div>
+    </section>
+    <div class="pagination">
+      <a
+        href="#"
+        class="pagination__btn pagination__btn--pre disable"
+        data-pageact="pre"
+        >上一頁</a
+      >
+      <span>第</span>
+      <details class="pagination__select">
+        <summary class="radios">
+          <div class="radios-wrapper">
+            <!-- <input type="radio" name="item" id="item1" title="1" checked> -->
+            <input type="radio" name="item" id="item1" title="1" />
+            <input type="radio" name="item" id="item2" title="2" checked="" />
+            <input type="radio" name="item" id="item3" title="3" />
+            <input type="radio" name="item" id="item4" title="4" />
+            <input type="radio" name="item" id="item5" title="5" />
+            <input type="radio" name="item" id="item6" title="6" />
+            <input type="radio" name="item" id="item7" title="7" />
+            <input type="radio" name="item" id="item8" title="8" />
+            <input type="radio" name="item" id="item9" title="9" />
+            <input type="radio" name="item" id="item10" title="10" />
+            <input type="radio" name="item" id="item11" title="11" />
+            <input type="radio" name="item" id="item12" title="12" />
+            <input type="radio" name="item" id="item13" title="13" />
+            <input type="radio" name="item" id="item14" title="14" />
+            <input type="radio" name="item" id="item15" title="15" />
+            <input type="radio" name="item" id="item16" title="16" />
+            <input type="radio" name="item" id="item17" title="17" />
+            <input type="radio" name="item" id="item18" title="18" />
+            <input type="radio" name="item" id="item19" title="19" />
+            <input type="radio" name="item" id="item20" title="20" />
+            <input type="radio" name="item" id="item21" title="21" />
+            <input type="radio" name="item" id="item22" title="22" />
+            <input type="radio" name="item" id="item23" title="23" />
+          </div>
+          <i class="i-arrow7-down"></i>
+        </summary>
+        <ul class="list">
+          <li>
+            <label for="item1">1</label>
+          </li>
+          <li>
+            <label for="item2">2</label>
+          </li>
+          <li>
+            <label for="item3">3</label>
+          </li>
+          <li>
+            <label for="item4">4</label>
+          </li>
+          <li>
+            <label for="item5">5</label>
+          </li>
+          <li>
+            <label for="item6">6</label>
+          </li>
+          <li>
+            <label for="item7">7</label>
+          </li>
+          <li>
+            <label for="item8">8</label>
+          </li>
+          <li>
+            <label for="item9">9</label>
+          </li>
+          <li>
+            <label for="item10">10</label>
+          </li>
+          <li>
+            <label for="item11">11</label>
+          </li>
+          <li>
+            <label for="item12">12</label>
+          </li>
+          <li>
+            <label for="item13">13</label>
+          </li>
+          <li>
+            <label for="item14">14</label>
+          </li>
+          <li>
+            <label for="item15">15</label>
+          </li>
+          <li>
+            <label for="item16">16</label>
+          </li>
+          <li>
+            <label for="item17">17</label>
+          </li>
+          <li>
+            <label for="item18">18</label>
+          </li>
+          <li>
+            <label for="item19">19</label>
+          </li>
+          <li>
+            <label for="item20">20</label>
+          </li>
+          <li>
+            <label for="item21">21</label>
+          </li>
+          <li>
+            <label for="item22">22</label>
+          </li>
+          <li>
+            <label for="item23">23</label>
+          </li>
+        </ul>
+      </details>
+      <span>頁</span>
+      <a
+        href="#"
+        class="pagination__btn pagination__btn--next"
+        data-pageact="next"
+        >下一頁</a
+      >
+    </div>
+  </body>
+</html>

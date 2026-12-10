@@ -4,6 +4,7 @@ import { defaultSearchProfile } from "./search-catalog.ts";
 import {
   type RunSource,
   type SearchEvidence,
+  type SearchProgress,
   type SearchTool,
   type SourceDefinition,
   type ToolOutcome,
@@ -43,9 +44,11 @@ export function openSearchRuns(
   {
     sources = defaultSearchProfile.sources,
     recoverInterrupted = false,
+    logProgress,
   }: {
     sources?: readonly SourceDefinition[];
     recoverInterrupted?: boolean;
+    logProgress?: SearchProgress;
   } = {},
 ) {
   const store = openSearchStore(join(directory, "search.sqlite"));
@@ -163,19 +166,34 @@ export function openSearchRuns(
 
       async function execute() {
         try {
+          const log = logProgress
+            ? (message: string) => logProgress(`[搜尋 ${runId}] ${message}`)
+            : undefined;
+          log?.(
+            `開始搜尋 ${window.start} 至 ${window.end}，共 ${plan.length} 個來源。`,
+          );
           const completed: CompletedSource[] = [];
-          for (const { source, tool } of plan) {
+          for (const [index, { source, tool }] of plan.entries()) {
+            const progress = log
+              ? (message: string) =>
+                  log(`[${index + 1}/${plan.length} ${source.id}] ${message}`)
+              : undefined;
             store.saveSourceProgress(runId, source.id, "running");
+            progress?.(`開始搜尋 ${source.name}。`);
             const evidence: SearchEvidence[] = [];
-            const outcome = await tool.search(window, (record) => {
-              store.recordEvidence(
-                runId,
-                source.id,
-                evidence.length + 1,
-                record,
-              );
-              evidence.push(record);
-            });
+            const outcome = await tool.search(
+              window,
+              (record) => {
+                store.recordEvidence(
+                  runId,
+                  source.id,
+                  evidence.length + 1,
+                  record,
+                );
+                evidence.push(record);
+              },
+              progress,
+            );
             store.saveSourceProgress(
               runId,
               source.id,
@@ -183,8 +201,17 @@ export function openSearchRuns(
               outcome.stopReason,
             );
             completed.push({ source, outcome: { ...outcome, evidence } });
+            progress?.(
+              outcome.status === "complete"
+                ? "搜尋來源完成。"
+                : "搜尋來源部分完成。",
+            );
           }
-          return finish(runId, window, completed, exportDirectory);
+          const result = finish(runId, window, completed, exportDirectory);
+          log?.(
+            `輸出已產生，${result.items.length} 筆結果，${result.followUps.length} 項待補查。`,
+          );
+          return result;
         } catch (error) {
           try {
             store.failRun(runId);

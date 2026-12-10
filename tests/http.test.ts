@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { setTimeout } from "node:timers/promises";
-import { test } from "node:test";
+import timers, { setTimeout } from "node:timers/promises";
+import { beforeEach, test } from "node:test";
 import { createSearchServer } from "../src/http.ts";
 import { openSearchRuns } from "../src/search-runs.ts";
 import type {
@@ -16,6 +16,10 @@ import type {
 import { searchWindow } from "../src/search.ts";
 import type { SearchSource } from "../src/tools/paginated-listing/scan.ts";
 import { paginatedListingTool } from "../src/tools/paginated-listing/index.ts";
+
+beforeEach((t) => {
+  if ("mock" in t) t.mock.method(timers, "setTimeout", async () => {});
+});
 
 const window = searchWindow("2026-12-02", "2026-12-08", "Asia/Taipei");
 const source = {
@@ -374,7 +378,7 @@ test("exports and recovers media results in the selected time zone", async () =>
       assert.equal(results.status, "partial");
       assert.equal(results.stopReason, reason);
       assert.deepEqual(results.window, mediaWindow);
-      assert.equal("announcements" in results, false);
+      assert.deepEqual(results.announcements, []);
       assert.deepEqual(
         results.items,
         evidence.items.map((announcement) => ({

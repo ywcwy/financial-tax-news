@@ -9,8 +9,7 @@ export const mediaSearchTopics: readonly MediaSearchTopic[] = [
     id: "income-tax",
     name: "所得稅",
     keywords: [
-      "綜合所得稅",
-      "營利事業所得稅",
+      "所得稅",
       "基本所得額",
       "最低稅負",
       "境外所得",

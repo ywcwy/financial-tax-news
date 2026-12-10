@@ -50,6 +50,8 @@ export interface ToolOutcome {
   evidence: SearchEvidence[];
 }
 
+export type SearchProgress = (message: string) => void;
+
 export interface SearchTool {
   target: SearchTarget;
   // Each record is persisted before the tool continues, including non-page evidence.
@@ -57,5 +59,6 @@ export interface SearchTool {
   search(
     window: SearchWindow,
     record: (evidence: SearchEvidence) => void,
+    progress?: SearchProgress,
   ): Promise<Omit<ToolOutcome, "evidence">>;
 }

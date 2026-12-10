@@ -12,6 +12,7 @@ import {
   uniqueMediaKeywords,
   type MediaSearchTopic,
 } from "../../media-search-settings.ts";
+import { waitBeforeRequest } from "../request-delay.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import { readRobots, robotsAllows } from "../robots.ts";
 import {
@@ -410,20 +411,14 @@ export function createUdnSearchTool({
   browserFactory = openUdnBrowserSession,
   request = fetch,
   random = Math.random,
-  wait = (milliseconds) =>
-    new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  wait,
   siteSearch,
   topics = mediaSearchTopics,
   userAgent = UDN_USER_AGENT,
 }: UdnOptions = {}): SearchTool {
   let hasSentRequest = false;
   const waitBetweenRequests = async () => {
-    if (hasSentRequest) {
-      const delay =
-        1_000 +
-        Math.floor(Math.max(0, Math.min(1 - Number.EPSILON, random())) * 2_001);
-      await wait(delay);
-    }
+    if (hasSentRequest) await waitBeforeRequest(wait, random);
     hasSentRequest = true;
   };
   const sendRequest: typeof fetch = async (input, init) => {
@@ -435,7 +430,7 @@ export function createUdnSearchTool({
       name: "聯合新聞網「站內搜尋」",
       url: UDN_SEARCH_URL,
     },
-    async search(window, record) {
+    async search(window, record, progress) {
       let browserSession: UdnBrowserSession | undefined;
       try {
         const allKeywords = uniqueMediaKeywords(topics);
@@ -445,6 +440,9 @@ export function createUdnSearchTool({
           evidence.push(entry);
         };
         let robots: string;
+        progress?.(
+          `檢查 robots.txt，準備搜尋 ${allKeywords.length} 個關鍵字。`,
+        );
         try {
           robots = await readRobots("https://udn.com", sendRequest, userAgent);
         } catch (error) {
@@ -465,7 +463,7 @@ export function createUdnSearchTool({
 
         const pending: PendingKeyword[] = [];
         const failures: string[] = [];
-        for (const { keyword, topicIds } of allKeywords) {
+        for (const [index, { keyword, topicIds }] of allKeywords.entries()) {
           const url = searchUrl(keyword);
           if (!robotsAllows(robots, url, userAgent)) {
             if (allKeywords.length > 1) {
@@ -498,6 +496,8 @@ export function createUdnSearchTool({
             );
             continue;
           }
+          const keywordLabel = `關鍵字 ${index + 1}/${allKeywords.length}「${keyword}」`;
+          progress?.(`${keywordLabel}，查詢站內搜尋。`);
           try {
             const { response, text } = await responseText(
               sendRequest,
@@ -619,13 +619,20 @@ export function createUdnSearchTool({
             let browserFailure: string | undefined;
             let browserResult: BrowserLoadResult | undefined;
             if (parsed.needsContinuation) {
+              progress?.(`${keywordLabel}，啟動瀏覽器續載。`);
               try {
                 browserSession ??= await browserFactory(
                   userAgent,
                   waitBetweenRequests,
                 );
                 await waitBetweenRequests();
-                browserResult = await browserSession.load(url, window.start);
+                browserResult = await browserSession.load(
+                  url,
+                  window.start,
+                  progress
+                    ? (message) => progress(`${keywordLabel}，${message}`)
+                    : undefined,
+                );
                 parsed = parseSearchPage(browserResult.html, url);
                 browserExhausted = browserResult.exhausted;
                 browserFailure = browserResult.detail;
@@ -875,6 +882,7 @@ export function createUdnSearchTool({
         }
 
         for (const entry of pending) {
+          progress?.(`準備補查關鍵字「${entry.keyword}」。`);
           const query = `site:${UDN_HOST} ${entry.keyword}`;
           try {
             robots = await readRobots(

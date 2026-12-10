@@ -55,7 +55,11 @@ export function createSearchServer(
   sources?: readonly SourceDefinition[],
 ) {
   mkdirSync(directory, { recursive: true });
-  const runs = openSearchRuns(directory, { sources, recoverInterrupted: true });
+  const runs = openSearchRuns(directory, {
+    sources,
+    recoverInterrupted: true,
+    logProgress: console.log,
+  });
   let active: Promise<unknown> | undefined;
 
   async function route(request: IncomingMessage, response: ServerResponse) {

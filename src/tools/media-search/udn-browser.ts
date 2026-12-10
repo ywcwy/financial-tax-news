@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import type { SearchProgress } from "../search-tool.ts";
 
 export interface BrowserLoadResult {
   html: string;
@@ -11,7 +12,11 @@ export interface BrowserLoadResult {
 }
 
 export interface UdnBrowserSession {
-  load(url: URL, startDate: string): Promise<BrowserLoadResult>;
+  load(
+    url: URL,
+    startDate: string,
+    progress?: SearchProgress,
+  ): Promise<BrowserLoadResult>;
   close(): Promise<void>;
 }
 
@@ -81,7 +86,7 @@ export async function openUdnBrowserSession(
   const browser = await chromium.launch({ headless: true });
 
   return {
-    async load(url, startDate) {
+    async load(url, startDate, progress) {
       const page = await browser.newPage({ userAgent });
       try {
         const response = await page.goto(url.href, {
@@ -121,6 +126,7 @@ export async function openUdnBrowserSession(
           }
 
           actions++;
+          progress?.(`瀏覽器第 ${actions} 次續載，已讀取 ${count} 筆。`);
           await wait();
           const more = page
             .locator("button, a, [role=button]")

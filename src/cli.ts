@@ -30,9 +30,11 @@ async function main(argv: string[]) {
         : null;
   if (!profile) throw new Error("搜尋設定須為 official 或 media。");
   if (values.help) {
+    const outputHint = `預設輸出到 output/${profileName}，只選部分來源時依來源 ID 建立子目錄。`;
     console.log(
       `${usage}\n未指定來源時搜尋所選設定的全部來源。媒體與官方來源分開執行及輸出。可重複使用 --source。\n可用來源：${profile.sources.map(({ id }) => id).join("、")}。\n時區為 ${profile.timeZone}，含起訖日。結束碼：0 完成、2 部分完成、1 指令或輸出錯誤。`,
     );
+    console.log(outputHint);
     return;
   }
   const window = searchWindow(
@@ -40,11 +42,28 @@ async function main(argv: string[]) {
     values.end ?? "",
     profile.timeZone,
   );
-  const directory = resolve(
-    values.output ?? (profileName === "media" ? "output/media" : "output"),
-  );
+  const requestedSources = new Set(values.source);
+  const selectedSourceIds = profile.sources
+    .map(({ id }) => id)
+    .filter((id) => !values.source || requestedSources.has(id));
+  if (values.source && selectedSourceIds.length !== requestedSources.size) {
+    throw new Error(
+      `來源須為 ${profile.sources.map(({ id }) => id).join(" 或 ")}。`,
+    );
+  }
+  const sourceDirectory =
+    selectedSourceIds.length === profile.sources.length
+      ? ""
+      : selectedSourceIds.join("+");
+  const directory =
+    values.output === undefined
+      ? resolve("output", profileName, sourceDirectory)
+      : resolve(values.output);
   mkdirSync(directory, { recursive: true });
-  const runs = openSearchRuns(directory, { sources: profile.sources });
+  const runs = openSearchRuns(directory, {
+    sources: profile.sources,
+    logProgress: console.log,
+  });
   try {
     const { completion } = runs.submit(window, {
       sourceIds: values.source,

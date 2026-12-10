@@ -6,6 +6,7 @@ import {
   type SearchOutcome,
   type SearchWindow,
 } from "../../search.ts";
+import type { SearchProgress } from "../search-tool.ts";
 
 export interface ListingPage {
   number: number;
@@ -41,6 +42,7 @@ export async function runSearch(
   source: SearchSource,
   window: SearchWindow,
   savePage: (page: PageRecord) => void = () => {},
+  progress?: SearchProgress,
 ): Promise<SearchOutcome> {
   const pages: PageRecord[] = [];
   const seenUrls = new Set<string>();
@@ -67,6 +69,11 @@ export async function runSearch(
   }
 
   for (let number = 1; ; number++) {
+    progress?.(
+      initialTotals
+        ? `讀取第 ${number}/${initialTotals.totalPages} 頁。`
+        : `讀取第 ${number} 頁。`,
+    );
     const page = pageRecord(number);
     let listing: ListingPage;
     try {
@@ -75,6 +82,7 @@ export async function runSearch(
       const detail = error instanceof Error ? error.message : String(error);
       return stop(page, "read_failed", detail);
     }
+    progress?.(`第 ${number} 頁讀到 ${listing.rows.length} 筆。`);
 
     const urls = new Set(
       listing.rows.flatMap((row) => (row.url ? [row.url] : [])),
@@ -85,6 +93,8 @@ export async function runSearch(
       .sort();
     page.returned = listing.number;
     page.rows = listing.rows.length;
+    page.reportedLastPage = listing.totalPages;
+    if (listing.totalRows !== undefined) page.reportedTotal = listing.totalRows;
     page.urls = urls.size;
     page.overlap = [...urls].filter((url) => seenUrls.has(url)).length;
     page.oldestDate = dates[0] ?? null;
@@ -160,6 +170,19 @@ export async function runSearch(
           },
         });
       }
+    }
+
+    const confirmedEmptyListing =
+      number === 1 && listing.totalRows === 0 && listing.totalPages <= 1;
+    if (
+      (page.rows === 0 && !confirmedEmptyListing) ||
+      (page.rows !== 0 && listing.totalRows === 0)
+    ) {
+      return stop(
+        page,
+        "listing_changed",
+        "列表實際筆數與頁碼或網站公布的總筆數不一致，無法確認結果範圍。",
+      );
     }
 
     if (

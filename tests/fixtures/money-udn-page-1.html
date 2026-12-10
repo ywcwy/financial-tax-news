@@ -1,0 +1,995 @@
+<!doctype html>
+<html>
+  <body>
+    <section
+      class="listPage__searchResults"
+      data-page="1"
+      data-finalpage="5"
+      style="position: relative"
+    >
+      <div class="search-nav-wrapper">
+        <div class="search__group">
+          <div class="search-filter search-filter--type">
+            <input
+              class="search-filter__input"
+              type="checkbox"
+              id="typeDropDown"
+            />
+            <label class="search-filter__label" for="typeDropDown"
+              ><span>標題</span><i class="i-arrow5-down"></i>
+              <div class="search-filter__new-icon">
+                <img
+                  src="https://money.udn.com/static/img/industryIndex-new-text01.svg"
+                  alt="new-icon"
+                />
+              </div>
+            </label>
+            <form class="search-filter__list">
+              <div class="search-filter__item">
+                <input
+                  type="radio"
+                  id="title"
+                  name="type"
+                  value="title"
+                  data-value="標題"
+                  checked=""
+                />
+                <label for="title">標題</label>
+              </div>
+              <div class="search-filter__item">
+                <input
+                  type="radio"
+                  id="content"
+                  name="type"
+                  value="content"
+                  data-value="全文"
+                />
+                <label for="content">全文</label>
+              </div>
+            </form>
+          </div>
+          <form
+            class="search__form"
+            name="search_page__form"
+            onsubmit="return false;"
+          >
+            <input
+              type="text"
+              placeholder="輸入關鍵字"
+              class="search__input"
+              name="q"
+              value="遺產稅"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
+            />
+          </form>
+          <a href="#" class="search__btn">
+            <i class="i-money-search"></i>
+          </a>
+        </div>
+        <a class="search-demo-link" href="#">搜尋範例</a>
+        <!-- 搜尋提示 start -->
+        <div class="search-hint">
+          <div class="search-hint__section">
+            <div class="search-hint__header">
+              <h3 class="search-hint__title">熱門關鍵字</h3>
+            </div>
+            <div class="search-hint__list">
+              <a
+                href="/search/result/1001/台指期?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >台指期</a
+              >
+              <a
+                href="/search/result/1001/PCB?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >PCB</a
+              >
+              <a
+                href="/search/result/1001/聯發科?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >聯發科</a
+              >
+              <a
+                href="/search/result/1001/整理包?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >整理包</a
+              >
+              <a
+                href="/search/result/1001/日圓?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >日圓</a
+              >
+              <a
+                href="/search/result/1001/升息?from=edn_mid_keyword_index"
+                class="search-hint__item"
+                >升息</a
+              >
+            </div>
+          </div>
+          <div class="search-hint__section search-hint__recent">
+            <h3 class="search-hint__title">最近搜尋</h3>
+            <button type="button" class="search-hint__action">刪除全部</button>
+          </div>
+          <div class="search-hint__history-list" style="display: none">
+            <!-- 歷史記錄將由 JS 動態渲染 -->
+          </div>
+          <div class="search-hint__empty" style="display: block">
+            目前無搜尋
+          </div>
+        </div>
+        <!-- 搜尋提示 end -->
+      </div>
+      <div class="results-hint_text">
+        <div class="results-total">
+          共找到<span class="results-total__number">81</span>筆
+        </div>
+        <div class="results-hint_text__redirect-link">
+          找不到內容嗎 ?試試<a
+            class="results-hint_text__redirect-link_a"
+            href="/search/result/1001/遺產稅?search_type=content"
+            >全文搜尋</a
+          >
+        </div>
+      </div>
+      <!-- nstock company info start -->
+      <!-- nstock company info end -->
+      <div class="search-filter-group">
+        <div class="search-filter search-filter--range">
+          <input
+            class="search-filter__input"
+            type="checkbox"
+            id="rangeDropDown"
+          />
+          <label class="search-filter__label" for="rangeDropDown"
+            ><span>不限時間</span><i class="i-arrow5-down"></i
+          ></label>
+          <form class="search-filter__list">
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="none"
+                name="range"
+                value="none"
+                data-value="不限時間"
+                checked=""
+              />
+              <label for="none">不限時間</label>
+              <label for="none" id="clearAllBtn">清除條件</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="day"
+                name="range"
+                value="day"
+                data-value="1日內"
+              />
+              <label for="day">1日內</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="week"
+                name="range"
+                value="week"
+                data-value="1周內"
+              />
+              <label for="week">1周內</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="month"
+                name="range"
+                value="month"
+                data-value="1月內"
+              />
+              <label for="month">1月內</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="year"
+                name="range"
+                value="year"
+                data-value="1年內"
+              />
+              <label for="year">1年內</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="pick"
+                name="range"
+                value="pick"
+                data-value="指定期間"
+              />
+              <label for="pick">指定期間</label>
+              <div class="date-picker-group">
+                <input type="date" name="filter-start" />
+                <span>至</span>
+                <input type="date" name="filter-end" />
+              </div>
+            </div>
+          </form>
+        </div>
+        <div class="search-filter search-filter--sort">
+          <input
+            class="search-filter__input"
+            type="checkbox"
+            id="sortDropDown"
+          />
+          <label class="search-filter__label" for="sortDropDown"
+            ><span>由新至舊</span><i class="i-arrow5-down"></i
+          ></label>
+          <form class="search-filter__list">
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="desc"
+                name="sort"
+                value="desc"
+                data-value="由新至舊"
+                checked=""
+              />
+              <label for="desc">由新至舊</label>
+            </div>
+            <div class="search-filter__item">
+              <input
+                type="radio"
+                id="asc"
+                name="sort"
+                value="asc"
+                data-value="由舊至新"
+              />
+              <label for="asc">由舊至新</label>
+            </div>
+          </form>
+        </div>
+      </div>
+      <!-- loading -->
+      <div class="search-loading loading">
+        <div class="loading__wrapper">
+          <i class="i-spin6 animate-spin"></i>
+          Loading...
+        </div>
+      </div>
+      <ul class="story-list-holder">
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/5599/9929941?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="紐時曝光黃仁勳避稅新招！輝達股價大跌仍可省50億<u>遺產稅</u>"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/12/09/35596449.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/5599/9929941?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="紐時曝光黃仁勳避稅新招！輝達股價大跌仍可省50億<u>遺產稅</u>"
+            >
+              <h3 class="story__headline">
+                紐時曝光黃仁勳避稅新招！輝達股價大跌仍可省50億<u>遺產稅</u>
+              </h3>
+              <p class="story__text">
+                紐約時報2024年底披露，輝達執行長黃仁勳預計可透過信託規避約80億美元的贈與稅及遺產稅，短短3個多月後，黃仁勳便改採更隱密的避稅手法，將價值約260億美元的輝達股票分別轉入6家有限責任公司，再透過信託將股票的超額增值部分免稅移轉給子女。由於輝達未在證券申報文件中正確揭露這些公司的所有權，這套新避稅安排一直未被外界察覺，直到紐時再度追問，輝達才於今年12月2日向美國證管會提交修正文件。
+              </p>
+              <time>2026-12-09 16:11</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/7307/9913656?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="減稅利多　財部：明年<u>遺產稅</u>免稅額升至1492萬元"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://udn.com/upf/2017_news/noimg_cid1001_3.jpg&amp;w=480"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/7307/9913656?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="減稅利多　財部：明年<u>遺產稅</u>免稅額升至1492萬元"
+            >
+              <h3 class="story__headline">
+                減稅利多　財部：明年<u>遺產稅</u>免稅額升至1492萬元
+              </h3>
+              <p class="story__text">
+                財政部今天公告，因消費者物價指數漲幅達標，明年發生的繼承或贈與案件適用免稅額調升至新台幣1492萬元、273萬元，分別增...
+              </p>
+              <time>2026-12-01 17:30</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9913578?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="明年贈與免稅額升至273萬元 <u>遺產稅</u>免稅額增159萬元"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/12/01/35572168.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1222&amp;sh=815&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9913578?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="明年贈與免稅額升至273萬元 <u>遺產稅</u>免稅額增159萬元"
+            >
+              <h3 class="story__headline">
+                明年贈與免稅額升至273萬元 <u>遺產稅</u>免稅額增159萬元
+              </h3>
+              <p class="story__text">
+                財政部賦稅署1日公告，2027年遺產稅免稅額由1,333萬元調高至1,492萬元，增加159萬元；贈與稅免稅額由每人每年244萬元調高至273萬元，增加29萬元。新金額適用於明年發生的繼承或贈與案件。各項扣除額及課稅級距維持現行金額。
+              </p>
+              <time>2026-12-01 17:02</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9911272?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="國稅局：申報<u>遺產稅</u>漏列分割爭議土地　恐遭補稅處罰"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://udn.com/upf/2017_news/noimg_cid1001_6.jpg&amp;w=480"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9911272?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="國稅局：申報<u>遺產稅</u>漏列分割爭議土地　恐遭補稅處罰"
+            >
+              <h3 class="story__headline">
+                國稅局：申報<u>遺產稅</u>漏列分割爭議土地　恐遭補稅處罰
+              </h3>
+              <p class="story__text">
+                財政部台北國稅局今天指出，有民眾在辦理父親遺產稅申報時，漏列長輩有遺產分割爭議、尚未辦理繼承登記的土地，提醒民眾相關房地...
+              </p>
+              <time>2026-11-30 17:21</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9901062?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="繼承公設保留地卻要繳千萬<u>遺產稅</u> 跟媽媽生前這安排有關"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/25/35552060.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9901062?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="繼承公設保留地卻要繳千萬<u>遺產稅</u> 跟媽媽生前這安排有關"
+            >
+              <h3 class="story__headline">
+                繼承公設保留地卻要繳千萬<u>遺產稅</u> 跟媽媽生前這安排有關
+              </h3>
+              <p class="story__text">
+                公共設施保留地交付信託，繼承時未必能享遺產稅優惠。就有一名媽媽阿好（化名）生前將土地交付銀行辦理自益信託，過世時信託仍存續，家屬繼承的是她尚未領取的「信託利益權利」，而非土地本身，因此不能適用公設保留地免徵遺產稅規定。
+              </p>
+              <time>2026-11-25 13:54</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/122337/9890156?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="北京瞭望／推動<u>遺產稅</u>立法 吹皺一池冬水"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/16/35523444.png&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/122337/9890156?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="北京瞭望／推動<u>遺產稅</u>立法 吹皺一池冬水"
+            >
+              <h3 class="story__headline">
+                北京瞭望／推動<u>遺產稅</u>立法 吹皺一池冬水
+              </h3>
+              <p class="story__text">
+                中國大陸大事連連，但牽動成千上萬人心的是遺產稅三個字。自人大財經委副主任郭樹清再提遺產稅立法以來，大陸各個界別議論滿天飛，成千上萬民眾豎起耳朵，
+                中國經濟和社會一池冬水，就此被吹皺。
+              </p>
+              <time>2026-11-20 02:31</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/11994/9885746?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／太太、大兒子拿了土地抛棄繼承 還甩鍋不繳擬制<u>遺產稅</u> 小女兒該擔心嗎？"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/18/35528343.png&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/11994/9885746?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／太太、大兒子拿了土地抛棄繼承 還甩鍋不繳擬制<u>遺產稅</u> 小女兒該擔心嗎？"
+            >
+              <h3 class="story__headline">
+                稅稅唸學堂／太太、大兒子拿了土地抛棄繼承 還甩鍋不繳擬制<u
+                  >遺產稅</u
+                >
+                小女兒該擔心嗎？
+              </h3>
+              <p class="story__text">
+                林先生9月過世後，配偶和大兒子拋棄繼承，兩人生前分別獲贈現金、土地，繼承人僅小兒子和小女兒，遺產剩存款和股票。國稅局計算，配偶和大兒子的擬制遺產稅各逾百萬。面對兩人甩鍋不繳，國稅局會怎麼做？
+              </p>
+              <time>2026-11-18 10:22</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9863478?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="農地是法院拍賣的 家屬為何還要補繳220萬元<u>遺產稅</u>？"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/07/35494686.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=107&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9863478?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="農地是法院拍賣的 家屬為何還要補繳220萬元<u>遺產稅</u>？"
+            >
+              <h3 class="story__headline">
+                農地是法院拍賣的 家屬為何還要補繳220萬元<u>遺產稅</u>？
+              </h3>
+              <p class="story__text">
+                繼承農地獲准免徵遺產稅，即使土地是被法院拍賣，仍可能被追稅。依規定，農地在五年列管期間因法拍移轉，若繼承人未在國稅局指定的期限內恢復所有權登記並繼續農用，國稅局可追回原先免繳的稅款。
+              </p>
+              <time>2026-11-07 11:18</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9859964?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="物價漲幅達門檻　明年<u>遺產稅</u>免稅額估調高至1492萬"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://udn.com/upf/2017_news/noimg_cid1001_1.jpg&amp;w=480"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9859964?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="物價漲幅達門檻　明年<u>遺產稅</u>免稅額估調高至1492萬"
+            >
+              <h3 class="story__headline">
+                物價漲幅達門檻　明年<u>遺產稅</u>免稅額估調高至1492萬
+              </h3>
+              <p class="story__text">
+                行政院主計總處今天公布最新物價變動概況，由於消費者物價指數（CPI）漲幅達門檻，明年遺產稅與贈與稅免稅額可望分別調高新台...
+              </p>
+              <time>2026-11-05 17:08</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9859862?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="減稅大禮包！明年贈與稅免稅額調升至273萬元、<u>遺產稅</u>升至1,492萬元"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/2022/10/17/2/18997231.jpg&amp;s=Y&amp;x=17&amp;y=0&amp;sw=984&amp;sh=656&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9859862?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="減稅大禮包！明年贈與稅免稅額調升至273萬元、<u>遺產稅</u>升至1,492萬元"
+            >
+              <h3 class="story__headline">
+                減稅大禮包！明年贈與稅免稅額調升至273萬元、<u>遺產稅</u>升至1,492萬元
+              </h3>
+              <p class="story__text">
+                遺產稅現行免稅額為1,333萬元、贈與稅免稅額為244萬元，由於物價累計漲幅已達到調整門檻，截至今年10月為止，CPI較上次調整累計漲幅已達11.91％，以此計算，明年遺產稅免稅額將調高至約1,492萬元、贈與稅免稅額也將調整至約273萬元。
+              </p>
+              <time>2026-11-05 16:32</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9858692?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="生前兩年贈與誰繳<u>遺產稅</u>？新制四大重點讓你一篇看懂"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/11/05/35487118.png&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1279&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9858692?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="生前兩年贈與誰繳<u>遺產稅</u>？新制四大重點讓你一篇看懂"
+            >
+              <h3 class="story__headline">
+                生前兩年贈與誰繳<u>遺產稅</u>？新制四大重點讓你一篇看懂
+              </h3>
+              <p class="story__text">
+                生前收到長輩贈與，即使不是繼承人，也可能須繳遺產稅。南區國稅局表示，遺產及贈與稅法修正後，死亡前兩年贈與特定親屬、須併入遺產課稅的財產，其對應稅款改由受贈人負擔，應掌握併計範圍、稅款分擔、納稅對象及適用時間四大重點。
+              </p>
+              <time>2026-11-05 10:39</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/11994/9845447?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／母賣房7,100萬去哪了？國稅局追出他密集提領 課<u>遺產稅</u>210萬"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/10/29/35467054.png&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1079&amp;sh=719&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/11994/9845447?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／母賣房7,100萬去哪了？國稅局追出他密集提領 課<u>遺產稅</u>210萬"
+            >
+              <h3 class="story__headline">
+                稅稅唸學堂／母賣房7,100萬去哪了？國稅局追出他密集提領
+                課<u>遺產稅</u>210萬
+              </h3>
+              <p class="story__text">
+                謝媽媽（化名）過世前一年，由兒子辰安（化名）代理簽約，賣出兩間新店房產，價款7,100多萬元進了謝媽媽的帳戶。但這筆錢在遺產稅申報資料中大半不見了。
+              </p>
+              <time>2026-10-29 19:26</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/11994/9831686?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／父親贈保單給小兒子 <u>遺產稅</u>卻要兄弟一起扛？財部解惑"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/10/22/35446129.png&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1280&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/11994/9831686?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／父親贈保單給小兒子 <u>遺產稅</u>卻要兄弟一起扛？財部解惑"
+            >
+              <h3 class="story__headline">
+                稅稅唸學堂／父親贈保單給小兒子
+                <u>遺產稅</u>卻要兄弟一起扛？財部解惑
+              </h3>
+              <p class="story__text">
+                父親6月過世，過世前一年變更兩張保單的要保人為小兒子。北區國稅局要求補申報，並補遺產稅54萬多元。大兒子問：擬制遺產稅分單給弟弟嗎？國稅局答覆，不分單。
+              </p>
+              <time>2026-10-22 17:47</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/5612/9827985?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="國稅局：無法1次繳清<u>遺產稅</u>金 可申請最多18期分期繳納"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://udn.com/upf/2017_news/noimg_cid1001_4.jpg&amp;w=480"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/5612/9827985?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="國稅局：無法1次繳清<u>遺產稅</u>金 可申請最多18期分期繳納"
+            >
+              <h3 class="story__headline">
+                國稅局：無法1次繳清<u>遺產稅</u>金 可申請最多18期分期繳納
+              </h3>
+              <p class="story__text">
+                財政部南區國稅局表示，若遺產稅或贈與稅納稅義務人無法1次繳納現金，可在期限內申請分18期以內加計利息繳納稅款，請民眾注意...
+              </p>
+              <time>2026-10-21 10:37</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9824117?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="還給老婆賣房一半的錢 他死後這筆3,100萬為何要課<u>遺產稅</u>？"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/10/19/35434783.png&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1279&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9824117?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="還給老婆賣房一半的錢 他死後這筆3,100萬為何要課<u>遺產稅</u>？"
+            >
+              <h3 class="story__headline">
+                還給老婆賣房一半的錢 他死後這筆3,100萬為何要課<u>遺產稅</u>？
+              </h3>
+              <p class="story__text">
+                夫妻間贈與財產免徵贈與稅，為何丈夫賣房後轉給妻子的3,100萬元，在他過世後卻被併入遺產課稅？家屬主張，這筆錢只是夫妻分配婚後共有財產，根本不是贈與，但國稅局並未採信。原本以為是夫妻間分錢，為何最後成了遺產稅爭議？
+              </p>
+              <time>2026-10-19 15:12</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9814997?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="勞退、勞保給付 課<u>遺產稅</u>有別"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/2025/09/27/2/33226803.jpg&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1047&amp;sh=698&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/6710/9814997?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="勞退、勞保給付 課<u>遺產稅</u>有別"
+            >
+              <h3 class="story__headline">
+                勞退、勞保給付 課<u>遺產稅</u>有別
+              </h3>
+              <p class="story__text">
+                勞工過世後，遺屬請領的退休金與勞保死亡給付，遺產稅處理方式不同。財政部高雄國稅局表示，勞工退休金個人專戶內的提繳金額及孳息，屬勞工個人財產，須併入遺產總額申報；勞保遺屬年金、遺屬津貼則屬保險給付，不計入遺產總額。
+              </p>
+              <time>2026-10-15 01:27</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/11994/9812789?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／沒領保險金 也可能被課<u>遺產稅</u>"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/10/10/35406896.jpg&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1279&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content story__content--key">
+            <a
+              href="https://money.udn.com/money/story/11994/9812789?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="限付費訂戶"
+              title="稅稅唸學堂／沒領保險金 也可能被課<u>遺產稅</u>"
+            >
+              <h3 class="story__headline">
+                稅稅唸學堂／沒領保險金 也可能被課<u>遺產稅</u>
+              </h3>
+              <p class="story__text">
+                保險金不是自己領，為什麼遺產稅卻要自己繳？一名女子過世後，留下94筆保單，權利價值合計約1.64億元，指定受益人為禪院等。弟弟、妹妹領不到這筆保險金，卻須負擔包含保單價值在內的遺產稅，要求退稅仍遭駁回。
+              </p>
+              <time>2026-10-14 01:08</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9811975?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="隔14年才發現漏報扣除額！她回頭討母親<u>遺產稅</u>遭駁回"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/10/13/35416412.png&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1279&amp;sh=853&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9811975?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="隔14年才發現漏報扣除額！她回頭討母親<u>遺產稅</u>遭駁回"
+            >
+              <h3 class="story__headline">
+                隔14年才發現漏報扣除額！她回頭討母親<u>遺產稅</u>遭駁回
+              </h3>
+              <p class="story__text">
+                辦理哥哥的遺產稅，才發現母親當年的遺產稅漏報一項扣除額，還能申請退稅嗎？一名繼承人在母親過世多年後，因處理哥哥遺產，發現同一筆土地可列報公共設施保留地扣除額，於是回頭申請更正母親的遺產稅，卻因相隔14年，面臨退稅期限的難題。
+              </p>
+              <time>2026-10-13 15:50</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9811938?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="房子後來判給別人 他先繳的67萬元<u>遺產稅</u>為何拿不回？"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://uc.udn.com.tw/photo/t3/2026/10/13/35416329.png&amp;M=1&amp;s=Y&amp;x=0&amp;y=0&amp;sw=1279&amp;sh=852&amp;exp=3600"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9811938?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="房子後來判給別人 他先繳的67萬元<u>遺產稅</u>為何拿不回？"
+            >
+              <h3 class="story__headline">
+                房子後來判給別人 他先繳的67萬元<u>遺產稅</u>為何拿不回？
+              </h3>
+              <p class="story__text">
+                配偶過世後，先繳清遺產稅，沒想到多年後法院判決，部分房地必須移轉給另一名受遺贈人。當事人認為，房子既然不是自己拿到，相關稅款也不該由自己負擔，於是向國稅局申請退稅，卻遭拒絕。房子歸誰與稅款由誰負擔，為何會出現落差？
+              </p>
+              <time>2026-10-13 15:34</time>
+            </a>
+          </div>
+        </li>
+        <li class="story-headline-wrapper">
+          <div class="story__image">
+            <a
+              href="https://money.udn.com/money/story/6710/9810221?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="<u>遺產稅</u>身障扣除 有條件"
+            >
+              <img
+                src="https://pgw.udn.com.tw/gw/photo.php?u=https://udn.com/upf/2017_news/noimg_cid1001_9.jpg&amp;w=480"
+                alt="news photo"
+              />
+            </a>
+          </div>
+          <div class="story__content">
+            <a
+              href="https://money.udn.com/money/story/6710/9810221?from=edn_search_result"
+              data-slotname="list_搜尋結果頁"
+              data-content_level="開放閱讀"
+              title="<u>遺產稅</u>身障扣除 有條件"
+            >
+              <h3 class="story__headline"><u>遺產稅</u>身障扣除 有條件</h3>
+              <p class="story__text">
+                民眾申報遺產稅時，若往生者的配偶、及子女等直系血親卑親屬，或父母符合身心障礙資格，可列報特別扣除額。財政部中區國稅局提醒，2026年發生的繼承案件，每名符合資格的家屬可從遺產總額多扣除693萬元，但若身心障礙者是往生者本人，則不能適用。
+              </p>
+              <time>2026-10-13 01:10</time>
+            </a>
+          </div>
+        </li>
+      </ul>
+      <!-- pagelist -->
+      <div class="story-list-footer">
+        <div class="flex-wrapper">
+          <div class="pagination">
+            <a
+              href="#"
+              class="pagination__btn pagination__btn--pre disable"
+              data-pageact="pre"
+              >上一頁</a
+            >
+            <span>第</span>
+            <details class="pagination__select">
+              <summary class="radios">
+                <div class="radios-wrapper">
+                  <!-- <input type="radio" name="item" id="item1" title="1" checked> -->
+                  <input
+                    type="radio"
+                    name="item"
+                    id="item1"
+                    title="1"
+                    checked=""
+                  />
+                  <input type="radio" name="item" id="item2" title="2" />
+                  <input type="radio" name="item" id="item3" title="3" />
+                  <input type="radio" name="item" id="item4" title="4" />
+                  <input type="radio" name="item" id="item5" title="5" />
+                </div>
+                <i class="i-arrow7-down"></i>
+              </summary>
+              <ul class="list">
+                <li>
+                  <label for="item1">1</label>
+                </li>
+                <li>
+                  <label for="item2">2</label>
+                </li>
+                <li>
+                  <label for="item3">3</label>
+                </li>
+                <li>
+                  <label for="item4">4</label>
+                </li>
+                <li>
+                  <label for="item5">5</label>
+                </li>
+              </ul>
+            </details>
+            <span>頁</span>
+            <a
+              href="#"
+              class="pagination__btn pagination__btn--next"
+              data-pageact="next"
+              >下一頁</a
+            >
+          </div>
+          <div class="subscribe">
+            <span>想查更多歷史文章（5年）？歡迎加入</span
+            ><a href="/money/order" class="subscribe__link">數位訂閱</a>
+          </div>
+        </div>
+      </div>
+    </section>
+    <div class="pagination">
+      <a
+        href="#"
+        class="pagination__btn pagination__btn--pre disable"
+        data-pageact="pre"
+        >上一頁</a
+      >
+      <span>第</span>
+      <details class="pagination__select">
+        <summary class="radios">
+          <div class="radios-wrapper">
+            <!-- <input type="radio" name="item" id="item1" title="1" checked> -->
+            <input type="radio" name="item" id="item1" title="1" checked="" />
+            <input type="radio" name="item" id="item2" title="2" />
+            <input type="radio" name="item" id="item3" title="3" />
+            <input type="radio" name="item" id="item4" title="4" />
+            <input type="radio" name="item" id="item5" title="5" />
+          </div>
+          <i class="i-arrow7-down"></i>
+        </summary>
+        <ul class="list">
+          <li>
+            <label for="item1">1</label>
+          </li>
+          <li>
+            <label for="item2">2</label>
+          </li>
+          <li>
+            <label for="item3">3</label>
+          </li>
+          <li>
+            <label for="item4">4</label>
+          </li>
+          <li>
+            <label for="item5">5</label>
+          </li>
+        </ul>
+      </details>
+      <span>頁</span>
+      <a
+        href="#"
+        class="pagination__btn pagination__btn--next"
+        data-pageact="next"
+        >下一頁</a
+      >
+    </div>
+  </body>
+</html>

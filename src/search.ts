@@ -109,12 +109,35 @@ export interface SearchDiagnostic {
     expectedCount: number | null;
     stopReason: string;
   };
+  pagination?: {
+    pages: Array<{
+      page: number;
+      url: string;
+      httpStatus: number;
+      contentType: string | null;
+      responseBytes: number;
+      matchedElements: number;
+      reportedTotal?: number;
+      returnedPage?: number;
+      reportedLastPage?: number;
+      overlap: number;
+    }>;
+    stopReason: string;
+    dateOrderChanged?: boolean;
+  };
+  missingItems?: Array<{
+    title: string | null;
+    url: string;
+    rawDateText: string;
+  }>;
 }
 
 export interface PageRecord {
   requested: number;
   returned: number | null;
   rows: number | null;
+  reportedTotal?: number;
+  reportedLastPage?: number;
   urls: number | null;
   overlap: number | null;
   newestDate: string | null;

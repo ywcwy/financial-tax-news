@@ -6,6 +6,26 @@ export interface CompletedSource {
   outcome: ToolOutcome;
 }
 
+function completedKeywordsForSource({ source, outcome }: CompletedSource) {
+  const withFollowUps = new Set<string>();
+  const completionByKeyword = new Map<string, boolean>();
+  for (const record of outcome.evidence) {
+    if ("requested" in record || !record.search) continue;
+    const { keyword, collectionMethod, reason } = record.search;
+    if (record.followUps.length) withFollowUps.add(keyword);
+    // A successful site search still records why the original search needed help.
+    completionByKeyword.set(
+      keyword,
+      !withFollowUps.has(keyword) &&
+        collectionMethod !== "not_run" &&
+        (collectionMethod === "site_search" || !reason),
+    );
+  }
+  return [...completionByKeyword].flatMap(([keyword, isComplete]) =>
+    isComplete ? [{ sourceId: source.id, keyword }] : [],
+  );
+}
+
 export function buildResults(
   runId: string,
   window: SearchWindow,
@@ -13,17 +33,23 @@ export function buildResults(
   stopReason: ToolOutcome["stopReason"] | null,
   completed: CompletedSource[],
 ) {
-  const sources = completed.map(({ source, outcome }) => ({
-    ...source,
-    ...(source.publisher?.kind === "government" && {
-      governmentDepartment: source.publisher.name,
-    }),
-    status: outcome.status,
-    stopReason: outcome.stopReason,
-    lastPage:
-      outcome.evidence.filter((record) => "requested" in record).at(-1)
-        ?.requested ?? null,
-  }));
+  const sources = completed.map(({ source, outcome }) => {
+    const pages = outcome.evidence.filter((record) => "requested" in record);
+    return {
+      ...source,
+      ...(source.publisher?.kind === "government" && {
+        governmentDepartment: source.publisher.name,
+      }),
+      status: outcome.status,
+      stopReason: outcome.stopReason,
+      lastPage: pages.at(-1)?.requested ?? null,
+      pages: pages.map(({ items, followUps, ...page }) => ({
+        ...page,
+        included: items.length,
+        pending: followUps.length,
+      })),
+    };
+  });
   const single = sources.length === 1 ? sources[0] : undefined;
   const items = completed.flatMap(({ source, outcome }) =>
     outcome.evidence.flatMap((record) =>
@@ -48,28 +74,27 @@ export function buildResults(
   );
   return {
     runId,
-    ...(single && {
-      source: {
-        name: single.name,
-        url: single.url,
-        ...(single.section && { section: single.section }),
-      },
-    }),
+    source: single
+      ? {
+          name: single.name,
+          url: single.url,
+          ...(single.section && { section: single.section }),
+        }
+      : null,
     window,
     status,
     stopReason,
     sources,
     items,
-    ...(keywordSearches.length && { keywordSearches }),
+    completedKeywords: completed.flatMap(completedKeywordsForSource),
+    keywordSearches,
     // Retain the old export field for existing readers of government results.
-    ...(sources.some(({ publisher }) => publisher?.kind !== "media") && {
-      announcements: items
-        .filter(({ publisher }) => publisher?.kind !== "media")
-        .map(({ publisher, ...item }) => ({
-          ...item,
-          governmentDepartment: publisher?.name ?? null,
-        })),
-    }),
+    announcements: items
+      .filter(({ publisher }) => publisher?.kind !== "media")
+      .map(({ publisher, ...item }) => ({
+        ...item,
+        governmentDepartment: publisher?.name ?? null,
+      })),
     followUps: completed.flatMap(({ source, outcome }) =>
       outcome.evidence.flatMap((record) =>
         record.followUps.map((followUp) => ({
@@ -131,6 +156,16 @@ function diagnosticSummary(diagnostic?: SearchDiagnostic): string {
   if (diagnostic.browser) {
     details.push(
       `瀏覽器操作 ${diagnostic.browser.actions} 次、載入 ${diagnostic.browser.loadedCount} 筆、停止原因 ${diagnostic.browser.stopReason}`,
+    );
+  }
+  if (diagnostic.pagination) {
+    details.push(
+      `分頁 ${diagnostic.pagination.pages.length} 頁（${diagnostic.pagination.pages.map(({ page, matchedElements, overlap, contentType }) => `第 ${page} 頁 ${matchedElements} 筆、重複 ${overlap} 筆、${contentType ?? "未知 Content-Type"}`).join("；")}）；${diagnostic.pagination.dateOrderChanged ? "日期順序不一致，未使用日期提早停止；" : ""}停止原因 ${diagnostic.pagination.stopReason}`,
+    );
+  }
+  if (diagnostic.missingItems?.length) {
+    details.push(
+      `列表有 ${diagnostic.missingItems.length} 筆文章缺少可解析日期`,
     );
   }
   return details.join("；");
@@ -198,15 +233,15 @@ function sourceReport({ source, outcome }: CompletedSource): string[] {
       "",
       "### 查頁紀錄",
       "",
-      "| 要求頁 | 回傳頁 | 讀到筆數 | 不同網址 | 與已查頁重疊網址 | 列表日期（最早至最新） | 收錄 |",
-      "| ---: | ---: | ---: | ---: | ---: | :--- | ---: |",
+      "| 要求頁 | 回傳頁 | 網站總頁數 | 網站總筆數 | 讀到筆數 | 不同網址 | 與已查頁重疊網址 | 列表日期（最早至最新） | 收錄 |",
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- | ---: |",
     );
     for (const page of pages) {
       const range = page.oldestDate
         ? `${page.oldestDate} 至 ${page.newestDate}`
         : "—";
       lines.push(
-        `| ${page.requested} | ${page.returned ?? "—"} | ${page.rows ?? "—"} | ${page.urls ?? "—"} | ${page.overlap ?? "—"} | ${range} | ${page.items.length} |`,
+        `| ${page.requested} | ${page.returned ?? "—"} | ${page.reportedLastPage ?? "—"} | ${page.reportedTotal ?? "—"} | ${page.rows ?? "—"} | ${page.urls ?? "—"} | ${page.overlap ?? "—"} | ${range} | ${page.items.length} |`,
       );
     }
     lines.push(

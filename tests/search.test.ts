@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import timers from "node:timers/promises";
 import { test } from "node:test";
 import {
   createMofSource,
@@ -26,6 +27,7 @@ const page2 = [
 function listing(
   number: number,
   rows: ReadonlyArray<readonly [string, string]>,
+  totals = { pages: 3, rows: 6 },
 ) {
   const tableRows = rows
     .map(
@@ -50,8 +52,67 @@ function listing(
       <tr><th>發布日期</th></tr>
       ${tableRows}
     </table>
-    <div id="pages"><a class="active">${number}</a><p>總共 3 頁，6 筆資料</p></div>`;
+    <div id="pages"><a class="active">${number}</a><p>總共 ${totals.pages} 頁，${totals.rows} 筆資料</p></div>`;
 }
+
+test("exports verified zero counts and leaves an unexplained empty official listing pending", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-empty-listing-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  t.mock.method(timers, "setTimeout", async () => {});
+  const requests: string[] = [];
+  const source = createMofSource(async (_, init) => {
+    requests.push(init?.method ?? "");
+    return new Response(listing(1, [], { pages: 1, rows: 0 }));
+  });
+  const publisher = { kind: "government", name: "財政部" } as const;
+  const runs = openSearchRuns(directory, {
+    sources: [
+      {
+        id: "empty",
+        section: "本部新聞",
+        publisher,
+        createTool: () => paginatedListingTool(source),
+      },
+      {
+        id: "unknown",
+        section: "公告",
+        publisher,
+        createTool: () =>
+          paginatedListingTool({
+            ...source,
+            async readPage(number) {
+              return { number, totalPages: 1, rows: [] };
+            },
+          }),
+      },
+    ],
+  });
+  t.after(runs.close);
+
+  const result = await runs.submit(window, { exportDirectory: directory })
+    .completion;
+  const saved = JSON.parse(
+    readFileSync(join(directory, "search-results.json"), "utf8"),
+  ) as typeof result;
+
+  assert.deepEqual(requests, ["GET"]);
+  assert.equal(saved.status, "partial");
+  assert.deepEqual(saved.items, []);
+  const [empty, unknown] = saved.sources;
+  assert.equal(empty.status, "complete");
+  assert.equal(empty.stopReason, "end_of_listing");
+  assert.equal(empty.pages?.length, 1);
+  assert.equal(empty.pages?.[0]?.reportedLastPage, 1);
+  assert.equal(empty.pages?.[0]?.reportedTotal, 0);
+  assert.equal(empty.pages?.[0]?.rows, 0);
+  assert.equal(unknown.status, "partial");
+  assert.equal(unknown.stopReason, "listing_changed");
+  assert.equal(unknown.pages?.[0]?.reportedTotal, undefined);
+  assert.deepEqual(
+    saved.followUps.map(({ sourceId }) => sourceId),
+    ["unknown"],
+  );
+});
 
 test("POSTs the pagination form, includes both boundary dates and stops after crossing the start", async () => {
   const requests: string[] = [];
@@ -101,7 +162,13 @@ for (const scenario of ["repeated_page", "read_failed"] as const) {
   test(`persists partial reports and first-page announcements after ${scenario}`, async (t) => {
     const directory = mkdtempSync(join(tmpdir(), "tax-radar-test-"));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const events: (number | string | undefined)[] = [];
+    t.mock.method(timers, "setTimeout", async (milliseconds: number) => {
+      await Promise.resolve();
+      events.push(milliseconds);
+    });
     const source = createMofSource(async (_, init) => {
+      events.push(init?.method);
       if (init?.method === "GET" || scenario === "repeated_page") {
         return new Response(listing(1, page1));
       }
@@ -121,6 +188,16 @@ for (const scenario of ["repeated_page", "read_failed"] as const) {
     const result = await runs
       .submit(window, { exportDirectory: directory })
       .completion.finally(runs.close);
+    assert.equal(events.length, 4);
+    assert.equal(events[1], "GET");
+    assert.equal(events[3], "POST");
+    for (const milliseconds of [events[0], events[2]]) {
+      assert.ok(
+        typeof milliseconds === "number" &&
+          milliseconds >= 1_000 &&
+          milliseconds <= 3_000,
+      );
+    }
     assert.equal(result.status, "partial");
     assert.equal(result.stopReason, scenario);
     assert.equal(result.items.length, 2);

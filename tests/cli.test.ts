@@ -4,15 +4,20 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
 test("searches all nine sources by default and accepts one or more explicit sources via CLI", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-cli-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const offlineFetch = `data:text/javascript,${encodeURIComponent(
-    "globalThis.fetch = async () => new Response(null, { status: 503 });",
+    `import timers from "node:timers/promises";
+    timers.setTimeout = async () => {};
+    globalThis.fetch = async () => new Response(null, { status: 503 });`,
   )}`;
 
-  function search(name: string, args: string[]) {
+  function search(name: string, args: string[], override = false) {
     const outputDirectory = join(directory, name);
     const result = spawnSync(
       process.execPath,
@@ -20,27 +25,33 @@ test("searches all nine sources by default and accepts one or more explicit sour
         "--disable-warning=ExperimentalWarning",
         "--import",
         offlineFetch,
-        "src/cli.ts",
+        cli,
         "--start",
         "2026-12-02",
         "--end",
         "2026-12-08",
-        "--output",
-        outputDirectory,
+        ...(override ? ["--output", outputDirectory] : []),
         ...args,
       ],
-      { encoding: "utf8", timeout: 15_000 },
+      { cwd: directory, encoding: "utf8", timeout: 15_000 },
     );
     assert.ifError(result.error);
     assert.equal(result.status, 2, result.stderr);
+    assert.match(
+      result.stdout,
+      /開始搜尋 2026-12-02 至 2026-12-08[\s\S]*讀取第 1 頁[\s\S]*搜尋來源部分完成[\s\S]*輸出已產生/,
+    );
     const output = JSON.parse(
       readFileSync(join(outputDirectory, "search-results.json"), "utf8"),
     );
     assert.equal(output.status, "partial");
+    assert.deepEqual(output.keywordSearches, []);
+    assert.deepEqual(output.completedKeywords, []);
+    assert.deepEqual(output.announcements, []);
     return output.sources.map(({ id }: { id: string }) => id);
   }
 
-  assert.deepEqual(search("default", []), [
+  assert.deepEqual(search("output/official", []), [
     "mof-news",
     "mof-law",
     "fsc-law",
@@ -51,13 +62,24 @@ test("searches all nine sources by default and accepts one or more explicit sour
     "ib-news",
     "ib-announcements",
   ]);
-  assert.deepEqual(search("single", ["--source", "banking-law"]), [
-    "banking-law",
-  ]);
   assert.deepEqual(
-    search("multiple", ["--source", "ib-news", "--source", "fsc-news"]),
+    search("output/official/banking-law", ["--source", "banking-law"]),
+    ["banking-law"],
+  );
+  assert.deepEqual(
+    search("output/official/fsc-news+ib-news", [
+      "--source",
+      "ib-news",
+      "--source",
+      "fsc-news",
+      "--source",
+      "ib-news",
+    ]),
     ["fsc-news", "ib-news"],
   );
+  assert.deepEqual(search("custom-output", ["--source", "banking-law"], true), [
+    "banking-law",
+  ]);
 });
 
 test("runs the media profile into an independent output with no government sources", (t) => {
@@ -66,24 +88,65 @@ test("runs the media profile into an independent output with no government sourc
   const offlineFetch = `data:text/javascript,${encodeURIComponent(
     'globalThis.fetch = async (input) => new URL(String(input)).pathname === "/robots.txt" ? new Response("User-agent: *\\nDisallow: /search/\\n") : new Response("not requested", { status: 500 });',
   )}`;
-  const outputDirectory = join(directory, "media-output");
+  const outputDirectory = join(directory, "output", "media");
   const result = spawnSync(
     process.execPath,
     [
       "--disable-warning=ExperimentalWarning",
       "--import",
       offlineFetch,
-      "src/cli.ts",
+      cli,
       "--profile",
       "media",
       "--start",
       "2026-12-02",
       "--end",
       "2026-12-08",
-      "--output",
-      outputDirectory,
     ],
-    { encoding: "utf8", timeout: 15_000 },
+    { cwd: directory, encoding: "utf8", timeout: 15_000 },
+  );
+
+  assert.ifError(result.error);
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stdout, /money-udn-news\] 檢查 robots\.txt/);
+  const output = JSON.parse(
+    readFileSync(join(outputDirectory, "search-results.json"), "utf8"),
+  );
+  assert.deepEqual(
+    output.sources.map(({ id }: { id: string }) => id),
+    ["udn-news", "money-udn-news"],
+  );
+  assert.equal(output.items.length, 0);
+  assert.equal(output.source, null);
+  assert.deepEqual(output.announcements, []);
+  assert.deepEqual(output.keywordSearches, []);
+  assert.match(output.followUps[0].detail, /robots\.txt/);
+});
+
+test("allows selecting Economic Daily alone from the media profile", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-money-cli-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const offlineFetch = `data:text/javascript,${encodeURIComponent(
+    'globalThis.fetch = async (input) => new URL(String(input)).pathname === "/robots.txt" ? new Response("User-agent: *\\nDisallow: /search/\\n") : new Response("not requested", { status: 500 });',
+  )}`;
+  const outputDirectory = join(directory, "output", "media", "money-udn-news");
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--disable-warning=ExperimentalWarning",
+      "--import",
+      offlineFetch,
+      cli,
+      "--profile",
+      "media",
+      "--source",
+      "money-udn-news",
+      "--start",
+      "2026-12-02",
+      "--end",
+      "2026-12-08",
+    ],
+    { cwd: directory, encoding: "utf8", timeout: 15_000 },
   );
 
   assert.ifError(result.error);
@@ -93,9 +156,8 @@ test("runs the media profile into an independent output with no government sourc
   );
   assert.deepEqual(
     output.sources.map(({ id }: { id: string }) => id),
-    ["udn-news"],
+    ["money-udn-news"],
   );
-  assert.equal(output.items.length, 0);
-  assert.equal("announcements" in output, false);
-  assert.match(output.followUps[0].detail, /robots\.txt/);
+  assert.equal(output.source.name, "經濟日報「站內搜尋」");
+  assert.deepEqual(output.sources[0].pages, []);
 });

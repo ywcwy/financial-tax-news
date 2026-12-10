@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { mediaSearchTopics } from "../src/media-search-settings.ts";
 import { searchWindow } from "../src/search.ts";
 import { openSearchRuns } from "../src/search-runs.ts";
 import { createUdnSource } from "../src/tools/media-search/udn.ts";
@@ -38,6 +39,9 @@ test("searches every unique keyword once and keeps topic matches in separate med
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-udn-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const requests: URL[] = [];
+  const keywords = [
+    ...new Set(mediaSearchTopics.flatMap(({ keywords }) => keywords)),
+  ];
   const source = createUdnSource({
     wait: async () => {},
     request: async (input) => {
@@ -56,7 +60,12 @@ test("searches every unique keyword once and keeps topic matches in separate med
   const result = await runs.submit(window, { exportDirectory: directory })
     .completion;
 
-  assert.equal(requests.length, 58);
+  assert.deepEqual(
+    requests.map(({ pathname }) =>
+      decodeURIComponent(pathname.split("/").at(-1)!),
+    ),
+    keywords,
+  );
   assert.equal(
     requests.filter((url) => url.pathname.endsWith("/%E4%BF%A1%E8%A8%97"))
       .length,
@@ -71,11 +80,15 @@ test("searches every unique keyword once and keeps topic matches in separate med
   assert.equal(result.status, "complete");
   assert.equal(result.sources.length, 1);
   assert.ok(result.keywordSearches);
-  assert.equal(result.keywordSearches.length, 58);
+  assert.equal(result.keywordSearches.length, keywords.length);
+  assert.deepEqual(
+    result.completedKeywords,
+    keywords.map((keyword) => ({ sourceId: "udn-news", keyword })),
+  );
   assert.equal(result.keywordSearches[0]?.collectionMethod, "station_search");
   assert.equal(result.keywordSearches[0]?.query, requests[0]?.href);
   assert.equal(result.sources[0].id, "udn-news");
-  assert.equal(result.items.length, 116);
+  assert.equal(result.items.length, 2 * keywords.length);
   assert.ok(
     result.items.every(({ url }) => new URL(url).hostname === "udn.com"),
   );
