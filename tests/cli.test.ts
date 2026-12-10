@@ -86,7 +86,7 @@ test("runs the media profile into an independent output with no government sourc
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-media-cli-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const offlineFetch = `data:text/javascript,${encodeURIComponent(
-    'globalThis.fetch = async (input) => new URL(String(input)).pathname === "/robots.txt" ? new Response("User-agent: *\\nDisallow: /search/\\n") : new Response("not requested", { status: 500 });',
+    'globalThis.fetch = async (input) => new URL(String(input)).pathname === "/robots.txt" ? new Response("User-agent: *\\nDisallow: /search/\\nDisallow: /Search\\n") : new Response("not requested", { status: 500 });',
   )}`;
   const outputDirectory = join(directory, "output", "media");
   const result = spawnSync(
@@ -114,12 +114,24 @@ test("runs the media profile into an independent output with no government sourc
   );
   assert.deepEqual(
     output.sources.map(({ id }: { id: string }) => id),
-    ["udn-news", "money-udn-news"],
+    ["udn-news", "money-udn-news", "business-weekly-news"],
   );
   assert.equal(output.items.length, 0);
   assert.equal(output.source, null);
   assert.deepEqual(output.announcements, []);
-  assert.deepEqual(output.keywordSearches, []);
+  assert.equal(output.keywordSearches.length, 57);
+  assert.ok(
+    output.keywordSearches.every(
+      ({
+        sourceId,
+        collectionMethod,
+      }: {
+        sourceId: string;
+        collectionMethod: string;
+      }) =>
+        sourceId === "business-weekly-news" && collectionMethod === "not_run",
+    ),
+  );
   assert.match(output.followUps[0].detail, /robots\.txt/);
 });
 

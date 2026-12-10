@@ -127,10 +127,11 @@ export async function readRobots(
   origin: string,
   request: typeof fetch,
   userAgent: string,
+  timeoutMs = 20_000,
 ): Promise<string> {
   const response = await request(new URL("/robots.txt", origin), {
     headers: { "User-Agent": userAgent },
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs),
     redirect: "manual",
   });
   if (!response.ok) {
