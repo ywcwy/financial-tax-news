@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { loadEnvFile } from "node:process";
 import { parseArgs } from "node:util";
 import { defaultSearchProfile } from "./search-catalog.ts";
 import {
@@ -50,7 +51,7 @@ async function main(argv: string[]) {
     console.log(outputHint);
     if (profileName === "media") {
       console.log(
-        "中國時報：--source chinatimes-news，需設定 FNA_KEY，時間窗最多七天。",
+        "中時新聞網可用 --source chinatimes-news 選取，需設定 FNA_KEY，時間窗最多七天。",
       );
       console.log(
         "媒體補查：--site-search-endpoint URL [--ctee-fallback-keyword 關鍵字 ...] [--businesstoday-fallback-keyword 關鍵字 ...]",
@@ -72,6 +73,19 @@ async function main(argv: string[]) {
   }
   if (selectedSourceIds.includes("chinatimes-news")) {
     validateChinaTimesWindow(window);
+    if (process.env.FNA_KEY === undefined) {
+      try {
+        loadEnvFile(".env");
+      } catch (error) {
+        if (!(
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        )) {
+          throw new Error("無法讀取專案的 .env。請確認檔案可讀取。");
+        }
+      }
+    }
   }
   const endpoint = values["site-search-endpoint"];
   const fallbackSources = [

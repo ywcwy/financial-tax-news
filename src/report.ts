@@ -160,7 +160,7 @@ function diagnosticSummary(diagnostic?: SearchDiagnostic): string {
   }
   if (diagnostic.pagination) {
     details.push(
-      `分頁 ${diagnostic.pagination.pages.length} 頁（${diagnostic.pagination.pages.map(({ page, matchedElements, overlap, contentType }) => `第 ${page} 頁 ${matchedElements} 筆、重複 ${overlap} 筆、${contentType ?? "未知 Content-Type"}`).join("；")}）；${diagnostic.pagination.dateOrderChanged ? "日期順序不一致，未使用日期提早停止；" : ""}停止原因 ${diagnostic.pagination.stopReason}`,
+      `分頁 ${diagnostic.pagination.pages.length} 頁（${diagnostic.pagination.pages.map(({ page, matchedElements, overlap, contentType, unmatchedKeywordRows }) => `第 ${page} 頁 ${matchedElements} 筆、重複 ${overlap} 筆${unmatchedKeywordRows ? `、排除未命中候選 ${unmatchedKeywordRows} 筆` : ""}、${contentType ?? "未知 Content-Type"}`).join("；")}）；${diagnostic.pagination.dateOrderChanged ? "日期順序不一致，未使用日期提早停止；" : ""}停止原因 ${diagnostic.pagination.stopReason}`,
     );
   }
   if (diagnostic.missingItems?.length) {
@@ -198,6 +198,8 @@ const collectionMethodLabels = {
   site_search: "site 搜尋",
   api_search: "Free News API",
 };
+
+const matchedFieldLabels = { title: "標題", description: "摘要", text: "內文" };
 
 function sourceReport({ source, outcome }: CompletedSource): string[] {
   const pages = outcome.evidence.filter((record) => "requested" in record);
@@ -286,8 +288,11 @@ function sourceReport({ source, outcome }: CompletedSource): string[] {
       const dateSource =
         "sourceUrl" in dateBasis ? dateBasis.sourceUrl : dateBasis.listingUrl;
       for (const match of item.keywordMatches ?? []) {
+        const keyword = match.matchedIn
+          ? `${match.keyword}（${matchedFieldLabels[match.matchedIn]}）`
+          : match.keyword;
         lines.push(
-          `| ${markdown(item.title)} | ${markdown(item.url)} | ${item.publicationDate} | ${markdown(dateBasis.field)}：${markdown(dateBasis.raw)}${dateBasis.evidence ? `（${markdown(dateBasis.evidence)}）` : ""}（${markdown(dateSource)}） | ${markdown(match.keyword)} | ${match.topicIds.map(markdown).join("、")} | ${collectionMethodLabels[match.collectionMethod]} | ${markdown(match.query ?? match.keyword)} | ${markdown(match.reason ?? "—")} |`,
+          `| ${markdown(item.title)} | ${markdown(item.url)} | ${item.publicationDate} | ${markdown(dateBasis.field)}：${markdown(dateBasis.raw)}${dateBasis.evidence ? `（${markdown(dateBasis.evidence)}）` : ""}（${markdown(dateSource)}） | ${markdown(keyword)} | ${match.topicIds.map(markdown).join("、")} | ${collectionMethodLabels[match.collectionMethod]} | ${markdown(match.query ?? match.keyword)} | ${markdown(match.reason ?? "—")} |`,
         );
       }
     }

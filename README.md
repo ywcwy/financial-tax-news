@@ -37,11 +37,12 @@ npx playwright install chromium
 
 工商時報使用 `www.ctee.com.tw/search/{關鍵字}`，讀取前及遇到錯誤時檢查 `robots.txt`。2026-12-10 實測站內搜尋回傳 HTTP 403，因此當時無法核對結果清單、續載及刊登日期欄位。站內搜尋受限時會保留已確認的結果並標示部分完成。
 
-中國時報可用 `--source chinatimes-news` 單獨選取。程式直接搜尋 Free News API，需在執行環境設定 `FNA_KEY`，亦可依 `.env.example` 建立本機 `.env` 並使用下列指令。時間窗最多七個台北日曆日，包含起訖日。單次完整查詢至少送出 57 次請求，分頁另計。報告的涵蓋範圍為 Free News API 索引，發布者、刊登日期或涵蓋範圍無法確認時會列出待補查項目。
+可用 `--source chinatimes-news` 搜尋 Free News API 索引中的 `www.chinatimes.com` 文章。程式依原文網域篩選，同網域的其他發布者也可收錄。缺少可核對的刊登日期時，採用 API 的 `published_at`，報告會標示日期回退。時間窗最多七個台北日曆日，包含起訖日。單次完整查詢至少送出 57 次請求，分頁另計。可將 `FNA_KEY` 設在執行環境，或依 `.env.example` 把金鑰加進專案根目錄的 `.env`。選取此來源時，CLI 會在未設定環境變數的情況下讀取 `.env`。
+
+中時新聞網的結果必須在 API 提供的標題、摘要或內文中命中完整關鍵字。報告會標示命中欄位，並記下 API 候選中未見完整關鍵字的筆數。若 API 缺少摘要或內文，僅出現在缺少欄位中的命中也會被排除。
 
 ```sh
-node --env-file=.env --disable-warning=ExperimentalWarning src/cli.ts --profile media \
-  --source chinatimes-news --start 2026-12-02 --end 2026-12-08
+npm run search:media -- --source chinatimes-news --start 2026-12-02 --end 2026-12-08
 ```
 
 若站內搜尋的 HTTP 403 回應明確指出工商時報已封鎖自動化存取，程式會重新讀取 `robots.txt`，停止工商時報站內請求及需回本站驗證原文的補查，並記錄待補查關鍵字。

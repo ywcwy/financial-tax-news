@@ -58,6 +58,7 @@ export interface SearchItem {
 export interface KeywordMatch {
   keyword: string;
   topicIds: string[];
+  matchedIn?: "title" | "description" | "text";
   collectionMethod:
     "station_search" | "browser_search" | "site_search" | "api_search";
   query?: string;
@@ -123,6 +124,7 @@ export interface SearchDiagnostic {
       returnedPage?: number;
       reportedLastPage?: number;
       overlap: number;
+      unmatchedKeywordRows?: number;
     }>;
     stopReason: string;
     dateOrderChanged?: boolean;

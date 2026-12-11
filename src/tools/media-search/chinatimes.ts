@@ -24,14 +24,11 @@ import {
 
 const host = "www.chinatimes.com";
 const articleOrigin = new URL(`https://${host}`);
-const publisher = "中國時報";
+const siteName = "中時新聞網";
 const millisecondsPerDay = 86_400_000;
 const taipeiDate = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Taipei",
 });
-const otherPublishers =
-  /^(?:中時新聞網|工商時報|旺報|中央社|中央通訊社|中時電子報)(?:$|[\s／/:：])/u;
-const chinaTimesByline = /^中國時報(?:$|[\s／/:：])/u;
 
 type Keyword = ReturnType<typeof uniqueMediaKeywords>[number];
 type RecordEvidence = (evidence: SearchEvidence) => void;
@@ -89,44 +86,46 @@ function historyIssue(
   return `API 歷史範圍無法完整涵蓋台北日期 ${affected}。${future}`;
 }
 
-function sourceAttribution(row: Record<string, unknown>, evidence: string) {
-  const site = apiText(row.sitename);
-  const evidenceBylines = [
-    apiText(row.author),
-    evidence.match(/^\s*發布者[：:]\s*([^\n]+)/mu)?.[1]?.trim() ?? "",
-  ];
-  if (site !== "中時新聞網" && site !== "中時電子報")
-    evidenceBylines.push(site);
-  const chinaTimes = evidenceBylines.some((name) =>
-    chinaTimesByline.test(name),
-  );
-  const other = evidenceBylines.some((name) => otherPublishers.test(name));
-  if (chinaTimes && other) return "unknown";
-  if (chinaTimes) return "confirmed";
-  return other ? "other" : "unknown";
-}
-
 function publicationDate(raw: string, source: string, evidence: string) {
-  if (
-    !isDate(raw.slice(0, 10)) ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+  const timestamp =
+    isDate(raw.slice(0, 10)) &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
       raw,
     )
-  ) {
-    return undefined;
+      ? Date.parse(raw)
+      : NaN;
+  const date = Number.isFinite(timestamp)
+    ? taipeiDate.format(timestamp)
+    : undefined;
+  const field = `Free News API published_at（${source || "未提供 date_source"}）`;
+  if (date && (source === "jsonld" || source === "meta"))
+    return { date, field, raw };
+
+  const marked = evidence.match(
+    /(?:^|\n)\s*(?:刊登(?:日期|時間)?|發布(?:日期|時間))[：:]\s*(\d{4}[-/]\d{2}[-/]\d{2})(?!\d)/u,
+  );
+  const markedDate = marked?.[1]?.replaceAll("/", "-");
+  if (marked && markedDate && isDate(markedDate)) {
+    if (source === "extracted" && markedDate === date) {
+      return { date, field, raw, evidence: marked[0].trim() };
+    }
+    return {
+      date: markedDate,
+      field: "Free News API 文章刊登標示",
+      raw: marked[0].trim(),
+    };
   }
-  const timestamp = Date.parse(raw);
-  if (!Number.isFinite(timestamp)) return undefined;
-  const date = taipeiDate.format(timestamp);
-  if (source === "jsonld" || source === "meta") return { date };
-  if (source === "extracted") {
-    const marked = evidence.match(
-      /(?:^|\n)\s*(?:刊登(?:日期|時間)?|發布(?:日期|時間))[：:]\s*(\d{4}[-/]\d{2}[-/]\d{2})(?!\d)/u,
-    );
-    if (marked?.[1]?.replaceAll("/", "-") === date)
-      return { date, evidence: marked[0].trim() };
+  return date ? { date, field: `${field} · 日期回退`, raw } : undefined;
+}
+
+function keywordMatcher(keyword: string) {
+  const term = keyword.normalize("NFKC").toLowerCase();
+  if (/^[a-z0-9]+$/.test(term)) {
+    const word = new RegExp(`(?<![a-z0-9])${term}(?![a-z0-9])`);
+    return (value: string) => word.test(value.normalize("NFKC").toLowerCase());
   }
-  return undefined;
+  return (value: string) =>
+    value.normalize("NFKC").toLowerCase().includes(term);
 }
 
 function checkArticle(
@@ -134,6 +133,7 @@ function checkArticle(
   url: string,
   keyword: Keyword,
   window: SearchWindow,
+  matchesKeyword: (value: string) => boolean,
 ) {
   const original = URL.parse(apiText(row.url));
   const href = original ? mediaArticleUrl(original.href, articleOrigin) : null;
@@ -144,40 +144,42 @@ function checkArticle(
       ? href.pathname.replace(/\/$/, "")
       : href.href);
   const title = apiText(row.title);
+  const description = apiText(row.description);
+  const text = apiText(row.text);
+  const articleFields = { title, description, text };
+  const matchedIn = (["title", "description", "text"] as const).find((field) =>
+    matchesKeyword(articleFields[field]),
+  );
+  if (!matchedIn) return { identity, unmatchedKeyword: true };
+
   const raw = apiText(row.published_at);
   const dateSource = apiText(row.date_source);
-  const evidence = [apiText(row.description), apiText(row.text)].join("\n");
+  const evidence = [description, text].join("\n");
   const publication = publicationDate(raw, dateSource, evidence);
   const date = publication?.date;
-  const attribution = sourceAttribution(row, evidence);
-  if (
-    attribution === "other" ||
-    (date && (date < window.start || date > window.end))
-  ) {
+  if (date && (date < window.start || date > window.end)) {
     return { identity, resolved: true };
   }
-  if (href && title && date && attribution === "confirmed") {
+  if (href && title && publication) {
+    const { date, ...dateBasis } = publication;
     const item: SearchItem = {
       title,
       url: href.href,
       publicationDate: date,
+      publisher: { kind: "media", name: apiText(row.sitename) || siteName },
       dateBasis: {
-        field: `Free News API published_at（${dateSource}）`,
-        raw,
+        ...dateBasis,
         sourceUrl: url,
-        ...(publication?.evidence && { evidence: publication.evidence }),
       },
       keywordMatches: [
-        { ...keyword, collectionMethod: "api_search", query: url },
+        { ...keyword, collectionMethod: "api_search", query: url, matchedIn },
       ],
     };
     return { identity, item, resolved: true };
   }
   const reasons = [];
   if (!href || !title) reasons.push("缺少可辨識的原文網址或標題");
-  if (attribution === "unknown") reasons.push("缺少中國時報發布者證據");
-  if (!date)
-    reasons.push(`無法確認刊登日期（date_source：${dateSource || "未提供"}）`);
+  if (!date) reasons.push("缺少可用的刊登日期及 published_at");
   const issue: FollowUp = {
     reason: "coverage_unverified",
     detail: `「${keyword.keyword}」${reasons.join("、")}。`,
@@ -198,6 +200,7 @@ async function searchKeyword(
   record: RecordEvidence,
 ) {
   const query = queryFor(keyword.keyword, window);
+  const matchesKeyword = keywordMatcher(keyword.keyword);
   const url = new URL(query);
   const seen = new Set<string>();
   const rawHits = new Set<string>();
@@ -244,6 +247,7 @@ async function searchKeyword(
     }
     page.reportedTotal = body.total;
     page.matchedElements = body.results.length;
+    page.unmatchedKeywordRows = 0;
     const items: SearchItem[] = [];
     for (const [index, row] of body.results.entries()) {
       const fields = apiObject(row);
@@ -252,7 +256,14 @@ async function searchKeyword(
         repeatedHits ||= rawHits.has(hit);
         rawHits.add(hit);
       }
-      const result = checkArticle(fields, page.url, keyword, window);
+      const result = checkArticle(
+        fields,
+        page.url,
+        keyword,
+        window,
+        matchesKeyword,
+      );
+      if (result.unmatchedKeyword) page.unmatchedKeywordRows++;
       const { identity } = result;
       if (identity) {
         if (seen.has(identity)) page.overlap++;
@@ -330,10 +341,10 @@ async function searchKeyword(
 export function createChinaTimesSource(): SourceDefinition {
   return {
     id: "chinatimes-news",
-    publisher: { kind: "media", name: publisher },
+    publisher: { kind: "media", name: siteName },
     createTool: () => ({
       target: {
-        name: "中國時報（涵蓋範圍為 Free News API 索引）",
+        name: "中時新聞網（涵蓋範圍為 Free News API 索引）",
         url: endpoint,
       },
       async search(window, record, progress) {

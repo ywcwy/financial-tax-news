@@ -16,13 +16,14 @@ function article(id, fields = {}) {
     title: `報導 ${id}`,
     sitename: "中時新聞網",
     author: "中國時報",
+    text: "所得稅",
     published_at: "2026-12-01T16:00:00Z",
     date_source: "jsonld",
     ...fields,
   };
 }
 
-const boundary = article("1", { title: "起日報導" });
+const boundary = article("1", { title: "起日報導", description: "租稅協定" });
 const lastDay = article("2", {
   title: "訖日報導",
   published_at: "2026-12-08T15:59:59Z",
@@ -71,6 +72,42 @@ globalThis.fetch = async (input, init) => {
 
   if (mode === "empty" || mode === "unknown-history" || mode === "future")
     return result([]);
+  if (mode === "relevance") {
+    if (query.q === "所得稅") {
+      return result([
+        article("21", {
+          title: "日本麻糬新聞",
+          published_at: null,
+          text: null,
+        }),
+        article("22", { title: "所得稅申報更新", date_source: undefined }),
+        article("23", {
+          title: "報稅提醒",
+          description: "確認所得稅申報時間。",
+        }),
+        article("24", {
+          title: "財政部說明",
+          text: "本次調整涉及所得稅申報。",
+        }),
+      ]);
+    }
+    if (query.q === "基本所得額") {
+      return result([
+        article("27", {
+          title: "烏克蘭難熬寒冬 歐盟喊話台灣協助修復能源設施",
+          url: "https://www.chinatimes.com/realtimenews/20261202002701-260407",
+          text: null,
+        }),
+      ]);
+    }
+    if (query.q === "AML") {
+      return result([
+        article("25", { title: "介紹 spamless 電郵過濾機制" }),
+        article("26", { title: "銀行更新ＡＭＬ措施" }),
+      ]);
+    }
+    return result([]);
+  }
   if (mode === "live-sample") {
     if (query.q !== "信託") return result([]);
     const captured = JSON.parse(
@@ -87,7 +124,7 @@ globalThis.fetch = async (input, init) => {
       article("8", {
         author: "王記者",
         date_source: "extracted",
-        description: "發布者：中國時報\n刊登日期：2026/12/02",
+        description: "發布者：中國時報\n刊登日期：2026/12/02\n遺產稅申報。",
       }),
     ]);
   }
@@ -122,8 +159,9 @@ globalThis.fetch = async (input, init) => {
         published_at: "2026-12-06T03:00:00Z",
         description: "更新日期：2026/12/06",
       }),
+      article("10", { published_at: null }),
     ],
+    6,
     5,
-    4,
   );
 };
