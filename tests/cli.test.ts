@@ -46,6 +46,7 @@ test("reports all China Times keywords as pending when automated access requires
   assert.equal(output.window.timeZone, "Asia/Taipei");
   assert.equal(output.sources.length, 1);
   assert.equal(output.sources[0].id, "chinatimes-news");
+  assert.equal(output.sources[0].section, "站內搜尋待驗證");
   assert.deepEqual(output.sources[0].publisher, {
     kind: "media",
     name: "中國時報",

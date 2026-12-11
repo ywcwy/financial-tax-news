@@ -7,10 +7,10 @@ export function createChinaTimesSource(): SourceDefinition {
   return {
     id: "chinatimes-news",
     publisher: { kind: "media", name: "中國時報" },
-    section: "站內搜尋",
+    section: "站內搜尋待驗證",
     createTool: () => ({
       target: {
-        name: "中國時報「站內搜尋」",
+        name: "中國時報「中時新聞網首頁」",
         url: "https://www.chinatimes.com/",
       },
       async search(_window, record, progress) {
