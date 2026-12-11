@@ -30,7 +30,11 @@ const lastDay = article("2", {
 });
 const firstPage = [
   boundary,
-  article("3", { author: "工商時報" }),
+  article("3", {
+    author: "王記者",
+    sitename: "工商時報",
+    description: "來源：中國時報",
+  }),
   article("4", {
     url: "https://other.example/newspapers/20261202000004-260110",
   }),
@@ -65,7 +69,8 @@ globalThis.fetch = async (input, init) => {
       { headers },
     );
 
-  if (mode === "empty" || mode === "unknown-history") return result([]);
+  if (mode === "empty" || mode === "unknown-history" || mode === "future")
+    return result([]);
   if (query.q === "租稅協定" && mode === "complete") return result([boundary]);
   if (query.q === "遺產稅" && mode === "complete") {
     return result([
@@ -77,10 +82,21 @@ globalThis.fetch = async (input, init) => {
     ]);
   }
   if (query.q !== "所得稅") return result([]);
+  if (mode === "repeated") return result([boundary], 2, 1);
   if (mode === "complete") {
     return offset === 0
       ? result(firstPage, 6, 4)
-      : result([article("1", { url: boundary.url + "?chdtv" }), lastDay], 6, 4);
+      : result(
+          [
+            article("1", {
+              id: "canonical-variant",
+              url: boundary.url + "?chdtv",
+            }),
+            lastDay,
+          ],
+          6,
+          4,
+        );
   }
   if (offset > 0) return new Response("unavailable", { status: 503 });
   return result(

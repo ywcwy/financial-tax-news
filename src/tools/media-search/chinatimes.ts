@@ -7,14 +7,25 @@ import {
   type SearchWindow,
 } from "../../search.ts";
 import type { SearchEvidence, SourceDefinition } from "../search-tool.ts";
-import { mediaErrorMessage, pacedFetch } from "./media-request.ts";
+import {
+  mediaArticleUrl,
+  mediaErrorMessage,
+  pacedFetch,
+} from "./media-request.ts";
+import {
+  apiObject,
+  apiText,
+  endpoint,
+  maxOffset,
+  pageSize,
+  readFreeNewsPage,
+  type PageDiagnostic,
+} from "./free-news-api.ts";
 
-const endpoint = "https://freenewsapi.ai/v1/search";
 const host = "www.chinatimes.com";
+const articleOrigin = new URL(`https://${host}`);
 const publisher = "中國時報";
-const day = 86_400_000;
-const pageSize = 100;
-const maxOffset = 9_900;
+const millisecondsPerDay = 86_400_000;
 const taipeiDate = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Taipei",
 });
@@ -22,9 +33,6 @@ const otherPublishers =
   /^(?:中時新聞網|工商時報|旺報|中央社|中央通訊社|中時電子報)(?:$|[\s／/:：])/u;
 const chinaTimesByline = /^中國時報(?:$|[\s／/:：])/u;
 
-type PageDiagnostic = NonNullable<
-  SearchDiagnostic["pagination"]
->["pages"][number];
 type Keyword = ReturnType<typeof uniqueMediaKeywords>[number];
 type RecordEvidence = (evidence: SearchEvidence) => void;
 
@@ -33,7 +41,8 @@ function taipeiMidnight(date: string) {
 }
 
 export function validateChinaTimesWindow({ start, end }: SearchWindow) {
-  const days = (taipeiMidnight(end) - taipeiMidnight(start)) / day + 1;
+  const days =
+    (taipeiMidnight(end) - taipeiMidnight(start)) / millisecondsPerDay + 1;
   if (days > 7) throw new Error("中國時報的搜尋時間窗最多七天（含起訖日）。");
 }
 
@@ -45,7 +54,7 @@ function queryFor(keyword: string, window: SearchWindow) {
     from: new Date(taipeiMidnight(window.start))
       .toISOString()
       .replace(".000Z", "Z"),
-    to: new Date(taipeiMidnight(window.end) + day)
+    to: new Date(taipeiMidnight(window.end) + millisecondsPerDay)
       .toISOString()
       .replace(".000Z", "Z"),
     sort: "date",
@@ -56,96 +65,45 @@ function queryFor(keyword: string, window: SearchWindow) {
   return url;
 }
 
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function text(value: unknown) {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-function parsePage(body: string, offset: number) {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(body);
-  } catch {
-    throw new Error("API 未回傳有效的 JSON。");
+function historyIssue(
+  window: SearchWindow,
+  cutoff: number | undefined,
+  observedOn: string | undefined,
+) {
+  let future = "";
+  if (observedOn && window.end > observedOn) {
+    const tomorrow = taipeiDate.format(
+      taipeiMidnight(observedOn) + millisecondsPerDay,
+    );
+    const start = window.start > tomorrow ? window.start : tomorrow;
+    const dates = start === window.end ? start : `${start} 至 ${window.end}`;
+    future = `台北日期 ${dates} 尚未到來，API 索引無法涵蓋。`;
   }
-  const {
-    total,
-    size,
-    results,
-    total_is_lower_bound,
-    offset: returnedOffset,
-  } = object(payload);
-  if (
-    typeof total !== "number" ||
-    !Number.isSafeInteger(total) ||
-    total < 0 ||
-    typeof size !== "number" ||
-    !Number.isInteger(size) ||
-    size < 1 ||
-    size > pageSize ||
-    returnedOffset !== offset ||
-    !Array.isArray(results) ||
-    results.length > size ||
-    typeof total_is_lower_bound !== "boolean"
-  ) {
-    throw new Error("API 查頁欄位缺漏或與請求不符。");
-  }
-  return {
-    total,
-    size,
-    results: results as unknown[],
-    lowerBound: total_is_lower_bound,
-  };
-}
-
-function historyStart(headers: Headers) {
-  const days = headers.get("X-History-Days") ?? "";
-  if (!/^[1-9]\d{0,2}$/.test(days)) return undefined;
-  const serverTime = Date.parse(headers.get("Date") ?? "");
-  return (
-    (Number.isFinite(serverTime) ? serverTime : Date.now()) - Number(days) * day
-  );
-}
-
-function historyIssue(window: SearchWindow, cutoff: number | undefined) {
   if (cutoff === undefined) {
-    return `API 未提供可核對的歷史範圍。無法確認 ${window.start} 至 ${window.end} 的涵蓋狀態。`;
+    return `API 未提供可核對的歷史範圍。無法確認 ${window.start} 至 ${window.end} 的涵蓋狀態。${future}`;
   }
-  if (cutoff <= taipeiMidnight(window.start)) return undefined;
+  if (cutoff <= taipeiMidnight(window.start)) return future || undefined;
   const lastAffected = taipeiDate.format(cutoff - 1);
   const end = lastAffected < window.end ? lastAffected : window.end;
   const affected = end === window.start ? end : `${window.start} 至 ${end}`;
-  return `API 歷史範圍無法完整涵蓋台北日期 ${affected}。`;
+  return `API 歷史範圍無法完整涵蓋台北日期 ${affected}。${future}`;
 }
 
 function sourceAttribution(row: Record<string, unknown>, evidence: string) {
-  const byline = text(row.author);
-  const site = text(row.sitename);
-  const label =
-    evidence.match(/^\s*(?:發布者|來源)[：:]\s*([^\n]+)/mu)?.[1]?.trim() ?? "";
-  if (otherPublishers.test(byline) || otherPublishers.test(label))
-    return "other";
-  if (
-    chinaTimesByline.test(byline) ||
-    chinaTimesByline.test(label) ||
-    site === publisher
-  ) {
-    return "confirmed";
-  }
-  if (
-    site &&
-    site !== "中時新聞網" &&
-    site !== "中時電子報" &&
-    otherPublishers.test(site)
-  ) {
-    return "other";
-  }
-  return "unknown";
+  const site = apiText(row.sitename);
+  const evidenceBylines = [
+    apiText(row.author),
+    evidence.match(/^\s*發布者[：:]\s*([^\n]+)/mu)?.[1]?.trim() ?? "",
+  ];
+  if (site !== "中時新聞網" && site !== "中時電子報")
+    evidenceBylines.push(site);
+  const chinaTimes = evidenceBylines.some((name) =>
+    chinaTimesByline.test(name),
+  );
+  const other = evidenceBylines.some((name) => otherPublishers.test(name));
+  if (chinaTimes && other) return "unknown";
+  if (chinaTimes) return "confirmed";
+  return other ? "other" : "unknown";
 }
 
 function publicationDate(raw: string, source: string, evidence: string) {
@@ -160,43 +118,37 @@ function publicationDate(raw: string, source: string, evidence: string) {
   const timestamp = Date.parse(raw);
   if (!Number.isFinite(timestamp)) return undefined;
   const date = taipeiDate.format(timestamp);
-  if (source === "jsonld" || source === "meta") return date;
+  if (source === "jsonld" || source === "meta") return { date };
   if (source === "extracted") {
     const marked = evidence.match(
       /(?:^|\n)\s*(?:刊登(?:日期|時間)?|發布(?:日期|時間))[：:]\s*(\d{4}[-/]\d{2}[-/]\d{2})(?!\d)/u,
-    )?.[1];
-    if (marked?.replaceAll("/", "-") === date) return date;
+    );
+    if (marked?.[1]?.replaceAll("/", "-") === date)
+      return { date, evidence: marked[0].trim() };
   }
   return undefined;
 }
 
 function checkArticle(
-  value: unknown,
+  row: Record<string, unknown>,
   url: string,
   keyword: Keyword,
   window: SearchWindow,
 ) {
-  const row = object(value);
-  const href = URL.parse(text(row.url));
-  if (
-    href &&
-    (href.host !== host ||
-      !["https:", "http:"].includes(href.protocol) ||
-      href.username ||
-      href.password)
-  )
-    return {};
-  if (href) href.hash = "";
+  const original = URL.parse(apiText(row.url));
+  const href = original ? mediaArticleUrl(original.href, articleOrigin) : null;
+  if (original && !href) return {};
   const identity =
     href &&
     (/^\/(?:newspapers|realtimenews)\/\d{14}-\d+\/?$/.test(href.pathname)
       ? href.pathname.replace(/\/$/, "")
       : href.href);
-  const title = text(row.title);
-  const raw = text(row.published_at);
-  const dateSource = text(row.date_source);
-  const evidence = [text(row.description), text(row.text)].join("\n");
-  const date = publicationDate(raw, dateSource, evidence);
+  const title = apiText(row.title);
+  const raw = apiText(row.published_at);
+  const dateSource = apiText(row.date_source);
+  const evidence = [apiText(row.description), apiText(row.text)].join("\n");
+  const publication = publicationDate(raw, dateSource, evidence);
+  const date = publication?.date;
   const attribution = sourceAttribution(row, evidence);
   if (
     attribution === "other" ||
@@ -213,6 +165,7 @@ function checkArticle(
         field: `Free News API published_at（${dateSource}）`,
         raw,
         sourceUrl: url,
+        ...(publication?.evidence && { evidence: publication.evidence }),
       },
       keywordMatches: [
         { ...keyword, collectionMethod: "api_search", query: url },
@@ -247,6 +200,8 @@ async function searchKeyword(
   const query = queryFor(keyword.keyword, window);
   const url = new URL(query);
   const seen = new Set<string>();
+  const rawHits = new Set<string>();
+  let repeatedHits = false;
   const resolved = new Set<string>();
   const pending = new Map<string, FollowUp>();
   const pages: PageDiagnostic[] = [];
@@ -255,6 +210,7 @@ async function searchKeyword(
   let expectedSize: number | undefined;
   let expectedLowerBound: boolean | undefined;
   let cutoff: number | undefined;
+  let observedOn: string | undefined;
   let failure: string | undefined;
   let blocked = false;
 
@@ -272,34 +228,31 @@ async function searchKeyword(
     pages.push(page);
     let body;
     try {
-      const response = await request(url, {
-        headers: { Authorization: `Bearer ${key}` },
-        redirect: "manual",
-        signal: AbortSignal.timeout(20_000),
-      });
-      page.httpStatus = response.status;
-      page.contentType = response.headers.get("content-type");
-      if (!response.ok) {
-        blocked = [401, 403, 429].includes(response.status);
-        throw new Error(`HTTP ${response.status}`);
-      }
-      const earliest = historyStart(response.headers);
-      if (earliest !== undefined)
-        cutoff = Math.max(cutoff ?? earliest, earliest);
-      const contents = await response.text();
-      page.responseBytes = Buffer.byteLength(contents);
-      body = parsePage(contents, offset);
+      body = await readFreeNewsPage(request, key, page, offset);
     } catch (error) {
+      blocked = [401, 403, 429].includes(page.httpStatus);
       const message = error instanceof Error ? error.message : String(error);
       failure = `第 ${page.page} 頁查詢失敗：${mediaErrorMessage(message.replaceAll(key, "[redacted]"))}。`;
       break;
     }
 
+    observedOn = taipeiDate.format(body.responseTime);
+    if (body.historyDays !== undefined) {
+      const earliest =
+        body.responseTime - body.historyDays * millisecondsPerDay;
+      cutoff = Math.max(cutoff ?? earliest, earliest);
+    }
     page.reportedTotal = body.total;
     page.matchedElements = body.results.length;
     const items: SearchItem[] = [];
     for (const [index, row] of body.results.entries()) {
-      const result = checkArticle(row, query.href, keyword, window);
+      const fields = apiObject(row);
+      const hit = apiText(fields.url) || apiText(fields.id);
+      if (hit) {
+        repeatedHits ||= rawHits.has(hit);
+        rawHits.add(hit);
+      }
+      const result = checkArticle(fields, page.url, keyword, window);
       const { identity } = result;
       if (identity) {
         if (seen.has(identity)) page.overlap++;
@@ -337,7 +290,9 @@ async function searchKeyword(
     offset = retrieved;
   }
 
-  const history = historyIssue(window, cutoff);
+  if (repeatedHits && !failure)
+    failure = "API 分頁重複回傳相同候選網址，無法確認涵蓋範圍。";
+  const history = historyIssue(window, cutoff, observedOn);
   const reasons = [failure, history].filter(Boolean);
   const diagnostic: SearchDiagnostic = {
     stage: "api_search",
@@ -376,9 +331,11 @@ export function createChinaTimesSource(): SourceDefinition {
   return {
     id: "chinatimes-news",
     publisher: { kind: "media", name: publisher },
-    section: "Free News API 索引",
     createTool: () => ({
-      target: { name: "中國時報（Free News API 索引）", url: endpoint },
+      target: {
+        name: "中國時報（涵蓋範圍為 Free News API 索引）",
+        url: endpoint,
+      },
       async search(window, record, progress) {
         const keywords = uniqueMediaKeywords();
         const key = process.env.FNA_KEY?.trim() ?? "";

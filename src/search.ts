@@ -50,7 +50,7 @@ export interface SearchItem {
   publicationDate: string;
   publisher?: Publisher;
   keywordMatches?: KeywordMatch[];
-  dateBasis: { field: string; raw: string } & (
+  dateBasis: { field: string; raw: string; evidence?: string } & (
     { listingUrl: string; page: number } | { sourceUrl: string }
   );
 }

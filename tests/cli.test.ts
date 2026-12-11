@@ -9,7 +9,9 @@ import { mediaSearchTopics } from "../src/media-search-settings.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
-test("rejects a China Times window longer than seven days before any search", () => {
+test("rejects a China Times window longer than seven days before any search", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-chinatimes-window-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
   const noFetch = `data:text/javascript,${encodeURIComponent("globalThis.fetch = () => process.exit(99);")}`;
   const result = spawnSync(
     process.execPath,
@@ -28,7 +30,7 @@ test("rejects a China Times window longer than seven days before any search", ()
       "--end",
       "2026-12-09",
     ],
-    { encoding: "utf8", timeout: 15_000 },
+    { cwd: directory, encoding: "utf8", timeout: 15_000 },
   );
   assert.ifError(result.error);
   assert.equal(result.status, 1, result.stderr);

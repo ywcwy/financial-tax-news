@@ -27,9 +27,9 @@ function run(t: TestContext, mode: string, status: number) {
       "--source",
       "chinatimes-news",
       "--start",
-      "2026-12-02",
+      mode === "future" ? "2026-12-12" : "2026-12-02",
       "--end",
-      "2026-12-08",
+      mode === "future" ? "2026-12-13" : "2026-12-08",
     ],
     {
       cwd: directory,
@@ -97,6 +97,9 @@ test("searches all China Times keywords and verifies results in the inclusive Ta
   });
   assert.match(output.items[0]!.dateBasis.field, /jsonld/);
   assert.equal(output.items[0]?.dateBasis.raw, "2026-12-01T16:00:00Z");
+  const lastDayBasis = output.items[1]!.dateBasis;
+  assert.ok("sourceUrl" in lastDayBasis);
+  assert.equal(new URL(lastDayBasis.sourceUrl).searchParams.get("offset"), "4");
   assert.deepEqual(output.items[2]?.keywordMatches?.[0]?.topicIds, [
     "income-tax",
     "cross-border-tax-information-exchange",
@@ -107,6 +110,30 @@ test("searches all China Times keywords and verifies results in the inclusive Ta
   );
   assert.match(markdown, /訖日報導.*2026-12-08.*meta/);
   assert.match(markdown, /報導 8.*2026-12-02.*extracted/);
+  assert.equal(output.items.at(-1)?.dateBasis.evidence, "刊登日期：2026/12/02");
+  assert.match(markdown, /刊登日期：2026\/12\/02/);
+  assert.doesNotMatch(markdown, /欄目：Free News API/);
+});
+
+test("keeps an exact repeated API page pending and retains its verified article", (t) => {
+  const { output, requests } = run(t, "repeated", 2);
+  assert.equal(requests.length, 58);
+  assert.equal(output.completedKeywords.length, 56);
+  assert.deepEqual(
+    output.items.map(({ title }) => title),
+    ["起日報導"],
+  );
+  assert.ok(output.followUps.some(({ detail }) => /分頁重複/.test(detail)));
+});
+
+test("reports future Taipei dates as outside API coverage", (t) => {
+  const { output } = run(t, "future", 2);
+  assert.equal(output.completedKeywords.length, 0);
+  assert.ok(
+    output.followUps.some(({ detail }) =>
+      /2026-12-12 至 2026-12-13 尚未到來/.test(detail),
+    ),
+  );
 });
 
 test("retains confirmed results when API history and pagination leave coverage pending", (t) => {

@@ -287,7 +287,7 @@ function sourceReport({ source, outcome }: CompletedSource): string[] {
         "sourceUrl" in dateBasis ? dateBasis.sourceUrl : dateBasis.listingUrl;
       for (const match of item.keywordMatches ?? []) {
         lines.push(
-          `| ${markdown(item.title)} | ${markdown(item.url)} | ${item.publicationDate} | ${markdown(dateBasis.field)}：${markdown(dateBasis.raw)}（${markdown(dateSource)}） | ${markdown(match.keyword)} | ${match.topicIds.map(markdown).join("、")} | ${collectionMethodLabels[match.collectionMethod]} | ${markdown(match.query ?? match.keyword)} | ${markdown(match.reason ?? "—")} |`,
+          `| ${markdown(item.title)} | ${markdown(item.url)} | ${item.publicationDate} | ${markdown(dateBasis.field)}：${markdown(dateBasis.raw)}${dateBasis.evidence ? `（${markdown(dateBasis.evidence)}）` : ""}（${markdown(dateSource)}） | ${markdown(match.keyword)} | ${match.topicIds.map(markdown).join("、")} | ${collectionMethodLabels[match.collectionMethod]} | ${markdown(match.query ?? match.keyword)} | ${markdown(match.reason ?? "—")} |`,
         );
       }
     }

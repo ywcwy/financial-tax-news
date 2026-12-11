@@ -25,7 +25,7 @@ export interface RunSource extends SearchTarget {
 export interface SourceDefinition {
   id: string;
   publisher: Publisher;
-  section: string;
+  section?: string;
   createTool(): SearchTool;
 }
 
