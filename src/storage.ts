@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import {
+  preparePublicationWriter,
+  type PublicationItem,
+  type PublicationObservations,
+} from "./publications.ts";
 import type {
   Publisher,
   RunSource,
@@ -36,7 +41,8 @@ export function openSearchStore(path: string) {
         time_zone TEXT NOT NULL,
         started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         status TEXT NOT NULL DEFAULT 'running',
-        stop_reason TEXT
+        stop_reason TEXT,
+        origin TEXT NOT NULL DEFAULT 'service'
       );
       CREATE TABLE IF NOT EXISTS search_pages (
         run_id TEXT NOT NULL REFERENCES search_runs(id),
@@ -71,6 +77,25 @@ export function openSearchStore(path: string) {
         PRIMARY KEY (run_id, source_id, sequence),
         FOREIGN KEY (run_id, source_id) REFERENCES search_run_sources(run_id, source_id)
       );
+      CREATE TABLE IF NOT EXISTS publications (
+        source_id TEXT NOT NULL,
+        article_key TEXT NOT NULL,
+        title TEXT NOT NULL,
+        url TEXT NOT NULL,
+        publication_date TEXT NOT NULL,
+        observed_at TEXT NOT NULL,
+        observed_run_id TEXT NOT NULL,
+        PRIMARY KEY (source_id, article_key)
+      );
+      -- Backfilled hits may refer to an execution in a read-only archive.
+      CREATE TABLE IF NOT EXISTS publication_hits (
+        run_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        article_key TEXT NOT NULL,
+        keywords TEXT NOT NULL CHECK (json_valid(keywords)),
+        PRIMARY KEY (run_id, source_id, article_key),
+        FOREIGN KEY (source_id, article_key) REFERENCES publications(source_id, article_key)
+      );
     `);
     if (
       !db
@@ -90,13 +115,14 @@ export function openSearchStore(path: string) {
     ) {
       db.exec("ALTER TABLE search_run_sources ADD COLUMN section TEXT");
     }
-    if (
-      !db
-        .prepare("PRAGMA table_info(search_runs)")
-        .all()
-        .some(({ name }) => name === "started_at")
-    ) {
+    const runColumns = db.prepare("PRAGMA table_info(search_runs)").all();
+    if (!runColumns.some(({ name }) => name === "started_at")) {
       db.exec("ALTER TABLE search_runs ADD COLUMN started_at TEXT");
+    }
+    if (!runColumns.some(({ name }) => name === "origin")) {
+      db.exec(
+        "ALTER TABLE search_runs ADD COLUMN origin TEXT NOT NULL DEFAULT 'service'",
+      );
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -117,14 +143,26 @@ export function openSearchStore(path: string) {
   }
 
   const reader = readSearchStore(db);
+  const writePublications = preparePublicationWriter(db);
 
   return {
-    createRun(window: SearchWindow, sources: RunSource[]) {
+    createRun(
+      window: SearchWindow,
+      sources: RunSource[],
+      origin: "cli" | "service",
+    ) {
       const id = randomUUID();
       transaction(() => {
         db.prepare(
-          "INSERT INTO search_runs (id, source_url, start_date, end_date, time_zone, started_at) VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))",
-        ).run(id, sources[0].url, window.start, window.end, window.timeZone);
+          "INSERT INTO search_runs (id, source_url, start_date, end_date, time_zone, started_at, origin) VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'), ?)",
+        ).run(
+          id,
+          sources[0].url,
+          window.start,
+          window.end,
+          window.timeZone,
+          origin,
+        );
         const addSource = db.prepare(`
           INSERT INTO search_run_sources (run_id, source_id, position, name, section, url, publisher)
           VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -191,7 +229,9 @@ export function openSearchStore(path: string) {
     },
     runningRuns() {
       return db
-        .prepare("SELECT id FROM search_runs WHERE status = 'running'")
+        .prepare(
+          "SELECT id FROM search_runs WHERE status = 'running' AND origin = 'service'",
+        )
         .all()
         .flatMap((row) => reader.getRun(String(row.id)) ?? []);
     },
@@ -201,6 +241,7 @@ export function openSearchStore(path: string) {
       stopReason: ToolOutcome["stopReason"] | null,
       artifacts: { report: string; json: string },
       sources: Pick<SourceProgress, "id" | "status" | "stopReason">[],
+      items: PublicationItem[],
       exportDirectory?: string,
     ) {
       const exports = exportDirectory
@@ -221,6 +262,11 @@ export function openSearchStore(path: string) {
             artifacts.report,
             artifacts.json,
           );
+          writePublications({
+            runId: id,
+            startedAt: reader.getRun(id)?.startedAt ?? null,
+            items,
+          });
           const finishSource = db.prepare(`
             UPDATE search_run_sources SET status = ?, stop_reason = ? WHERE run_id = ? AND source_id = ?
           `);
@@ -239,6 +285,9 @@ export function openSearchStore(path: string) {
       db.prepare(
         "UPDATE search_runs SET status = 'failed', stop_reason = 'internal_error' WHERE id = ? AND status = 'running'",
       ).run(id);
+    },
+    importPublications(runs: PublicationObservations[]) {
+      return transaction(() => runs.map(writePublications));
     },
     ...reader,
     close() {

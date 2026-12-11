@@ -143,11 +143,18 @@ async function main(argv: string[]) {
       : selectedSourceIds.join("+");
   const directory =
     values.output === undefined
-      ? resolve("output", profileName, sourceDirectory)
+      ? resolve(
+          process.env.OUTPUT_DIR ?? "output",
+          profileName,
+          sourceDirectory,
+        )
       : resolve(values.output);
+  const dataDirectory = resolve(process.env.DATA_DIR ?? "data");
   mkdirSync(directory, { recursive: true });
-  const runs = openSearchRuns(directory, {
+  mkdirSync(dataDirectory, { recursive: true });
+  const runs = openSearchRuns(dataDirectory, {
     sources,
+    origin: "cli",
     logProgress: console.log,
   });
   try {

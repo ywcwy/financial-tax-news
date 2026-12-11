@@ -45,10 +45,12 @@ export function openSearchRuns(
   {
     sources = defaultSearchProfile.sources,
     recoverInterrupted = false,
+    origin = "service",
     logProgress,
   }: {
     sources?: readonly SourceDefinition[];
     recoverInterrupted?: boolean;
+    origin?: "cli" | "service";
     logProgress?: SearchProgress;
   } = {},
 ) {
@@ -81,6 +83,7 @@ export function openSearchRuns(
         json: JSON.stringify(results, null, 2) + "\n",
       },
       results.sources,
+      results.items.map((item) => ({ ...item, sourceId: item.source.id })),
       exportDirectory,
     );
     return results;
@@ -175,6 +178,7 @@ export function openSearchRuns(
       const runId = store.createRun(
         window,
         plan.map(({ source }) => source),
+        origin,
       );
 
       async function execute() {
