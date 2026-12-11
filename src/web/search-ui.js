@@ -321,7 +321,12 @@ async function loadHistory() {
     }),
   );
   historySelect.value = runId ?? "";
+  byId("history-message").textContent = "";
   return runs[0]?.runId;
+}
+
+function showHistoryError(error) {
+  byId("history-message").textContent = error.message;
 }
 
 async function loadRun(id, version, refreshHistory = false) {
@@ -338,7 +343,7 @@ async function loadRun(id, version, refreshHistory = false) {
       if (version !== runVersion) return;
       displayResults(run, results);
     }
-    if (refreshHistory) await loadHistory();
+    if (refreshHistory) void loadHistory().catch(showHistoryError);
   } catch (error) {
     if (version === runVersion) {
       byId("run-message").textContent = error.message;
@@ -374,7 +379,11 @@ keywordFilter.addEventListener("input", renderKeywords);
 resultSource.addEventListener("change", drawArticles);
 historySelect.addEventListener("change", () => selectRun(historySelect.value));
 window.addEventListener("popstate", () => {
-  selectRun(new URLSearchParams(location.search).get("run"), "none");
+  selectRun(
+    new URLSearchParams(location.search).get("run") ||
+      historySelect.options[1]?.value,
+    "none",
+  );
 });
 
 form.addEventListener("submit", async (event) => {
@@ -404,11 +413,7 @@ form.addEventListener("submit", async (event) => {
       body: JSON.stringify(data),
     });
     selectRun(run.runId);
-    try {
-      await loadHistory();
-    } catch (error) {
-      message.textContent = error.message;
-    }
+    void loadHistory().catch(showHistoryError);
   } catch (error) {
     message.textContent = error.message;
     if (error.activeRunId) {
@@ -419,6 +424,7 @@ form.addEventListener("submit", async (event) => {
           return;
         event.preventDefault();
         selectRun(error.activeRunId);
+        void loadHistory().catch(showHistoryError);
       });
       message.append(" ", link);
     }
@@ -430,14 +436,10 @@ form.addEventListener("submit", async (event) => {
 void loadOptions().catch((error) => {
   byId("form-message").textContent = error.message;
 });
+const requestedRun = new URLSearchParams(location.search).get("run");
+if (requestedRun) selectRun(requestedRun, "none");
 void loadHistory()
   .then((latest) => {
-    if (!runId)
-      selectRun(
-        new URLSearchParams(location.search).get("run") || latest,
-        "none",
-      );
+    if (!runVersion) selectRun(latest, "none");
   })
-  .catch((error) => {
-    byId("run-message").textContent = error.message;
-  });
+  .catch(showHistoryError);

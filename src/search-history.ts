@@ -115,8 +115,10 @@ function* outputs(
   try {
     entries = readdirSync(directory, { withFileTypes: true });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      console.warn("Could not read CLI search directory", directory, error);
+    }
+    return;
   }
   const files = new Set(
     entries.filter((entry) => entry.isFile()).map(({ name }) => name),
@@ -209,8 +211,8 @@ export function searchHistory(
     }
     return [...runs.values()].sort(
       (a, b) =>
-        (b.startedAt ? Date.parse(b.startedAt) : -Infinity) -
-        (a.startedAt ? Date.parse(a.startedAt) : -Infinity),
+        (b.startedAt ? Date.parse(b.startedAt) : 0) -
+        (a.startedAt ? Date.parse(a.startedAt) : 0),
     );
   }
 
