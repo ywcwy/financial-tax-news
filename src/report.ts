@@ -192,6 +192,13 @@ function statusLabel(status: ToolOutcome["status"]) {
   return status === "complete" ? "完成" : "部分完成";
 }
 
+const collectionMethodLabels = {
+  station_search: "站內搜尋",
+  browser_search: "瀏覽器續載",
+  site_search: "site 搜尋",
+  api_search: "Free News API",
+};
+
 function sourceReport({ source, outcome }: CompletedSource): string[] {
   const pages = outcome.evidence.filter((record) => "requested" in record);
   const followUps = outcome.evidence.flatMap((record) => record.followUps);
@@ -280,7 +287,7 @@ function sourceReport({ source, outcome }: CompletedSource): string[] {
         "sourceUrl" in dateBasis ? dateBasis.sourceUrl : dateBasis.listingUrl;
       for (const match of item.keywordMatches ?? []) {
         lines.push(
-          `| ${markdown(item.title)} | ${markdown(item.url)} | ${item.publicationDate} | ${markdown(dateBasis.field)}：${markdown(dateBasis.raw)}（${markdown(dateSource)}） | ${markdown(match.keyword)} | ${match.topicIds.map(markdown).join("、")} | ${match.collectionMethod === "site_search" ? "site 搜尋" : match.collectionMethod === "browser_search" ? "瀏覽器續載" : "站內搜尋"} | ${markdown(match.query ?? match.keyword)} | ${markdown(match.reason ?? "—")} |`,
+          `| ${markdown(item.title)} | ${markdown(item.url)} | ${item.publicationDate} | ${markdown(dateBasis.field)}：${markdown(dateBasis.raw)}（${markdown(dateSource)}） | ${markdown(match.keyword)} | ${match.topicIds.map(markdown).join("、")} | ${collectionMethodLabels[match.collectionMethod]} | ${markdown(match.query ?? match.keyword)} | ${markdown(match.reason ?? "—")} |`,
         );
       }
     }

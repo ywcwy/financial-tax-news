@@ -11,6 +11,7 @@ import { uniqueMediaKeywords } from "./media-search-settings.ts";
 import { openSearchRuns } from "./search-runs.ts";
 import { searchWindow } from "./search.ts";
 import { createEndpointSiteSearch } from "./tools/site-search.ts";
+import { validateChinaTimesWindow } from "./tools/media-search/chinatimes.ts";
 
 const usage =
   "npm run search -- --start YYYY-MM-DD --end YYYY-MM-DD [--profile official|media] [--source ID ...] [--output directory]";
@@ -49,6 +50,9 @@ async function main(argv: string[]) {
     console.log(outputHint);
     if (profileName === "media") {
       console.log(
+        "中國時報：--source chinatimes-news，需設定 FNA_KEY，時間窗最多七天。",
+      );
+      console.log(
         "媒體補查：--site-search-endpoint URL [--ctee-fallback-keyword 關鍵字 ...] [--businesstoday-fallback-keyword 關鍵字 ...]",
       );
     }
@@ -65,6 +69,9 @@ async function main(argv: string[]) {
   );
   if (selectedSourceIds.length !== requestedSources.size) {
     throw new Error(`來源須為 ${availableSourceIds.join(" 或 ")}。`);
+  }
+  if (selectedSourceIds.includes("chinatimes-news")) {
+    validateChinaTimesWindow(window);
   }
   const endpoint = values["site-search-endpoint"];
   const fallbackSources = [

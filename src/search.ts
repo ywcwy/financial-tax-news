@@ -58,7 +58,8 @@ export interface SearchItem {
 export interface KeywordMatch {
   keyword: string;
   topicIds: string[];
-  collectionMethod: "station_search" | "browser_search" | "site_search";
+  collectionMethod:
+    "station_search" | "browser_search" | "site_search" | "api_search";
   query?: string;
   reason?: string;
 }
@@ -87,7 +88,8 @@ export interface SearchDiagnostic {
     | "station_search"
     | "browser_search"
     | "site_search"
-    | "article_fetch";
+    | "article_fetch"
+    | "api_search";
   url?: string;
   httpStatus?: number;
   contentType?: string | null;

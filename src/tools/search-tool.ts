@@ -1,5 +1,6 @@
 import type {
   SearchItem,
+  KeywordMatch,
   FollowUp,
   PageRecord,
   Publisher,
@@ -36,8 +37,7 @@ export type SearchEvidence =
       search?: {
         keyword: string;
         topicIds: string[];
-        collectionMethod:
-          "station_search" | "browser_search" | "site_search" | "not_run";
+        collectionMethod: KeywordMatch["collectionMethod"] | "not_run";
         query: string;
         reason?: string;
         diagnostic?: SearchDiagnostic;
