@@ -15,13 +15,19 @@ npm ci
 npm start
 ```
 
+啟動後在瀏覽器開啟 [財稅雷達](http://127.0.0.1:3000)。
+
 CLI 預設搜尋所有官方來源。時間窗包含起訖兩日，台灣財稅設定使用 `Asia/Taipei`。
 
 ```sh
 npm run search -- --start 2026-12-02 --end 2026-12-08
 ```
 
-媒體搜尋預設涵蓋聯合新聞網、經濟日報、今週刊與商業周刊。每次搜尋會逐來源查全部主題的 57 個唯一關鍵字。可用 `--source udn-news`、`--source money-udn-news`、`--source businesstoday-news` 或 `--source business-weekly-news` 指定來源。工商時報須以 `--source ctee-news` 明確選取。
+官方搜尋預設啟用全部九個官方來源。媒體搜尋預設啟用聯合新聞網、經濟日報、今週刊與商業周刊。工商時報及中時新聞網預設停用。CLI 的每個選取媒體來源會查全部 57 個唯一關鍵字。
+
+在 [search-sources.json](search-sources.json) 中將來源 ID 設為 `true` 或 `false`，即可啟用或停用。CLI 每次執行時讀取設定，HTTP 服務在啟動時讀取官方與媒體來源設定。CLI 省略 `--source` 時搜尋全部已啟用來源，指定 `--source` 時可選取其中一部分。`--help` 會列出目前已啟用與已停用的來源。
+
+可用 `SEARCH_SOURCES_CONFIG` 指定另一份 JSON，只列出需要覆寫的來源。例如設定檔內容為 `{ "chinatimes-news": true }` 就會加開中時新聞網，其餘來源沿用預設值。
 
 ```sh
 npm run search:media -- --start 2026-12-02 --end 2026-12-08
@@ -35,9 +41,9 @@ npx playwright install chromium
 
 當 UDN 初始 HTML 顯示需要續載時，程式會用 Chromium 開啟同一搜尋網址，依序捲動或操作「載入更多」，載至發布日期早於時間窗起日、頁面不再載入結果，或達到安全上限。經濟日報使用站內分頁網址逐頁讀取，不使用站內「一週內」篩選，並以每篇文章的刊登日期篩選；同一關鍵字分頁間依文章路徑去重。商業周刊以 HTTP 讀取站內全文搜尋分頁，依文章刊登日期篩選。每個關鍵字最多讀 20 頁，未讀完時會保留已確認結果並標示部分完成。媒體來源的 HTTP 請求、瀏覽器操作或 `site:` 查詢之間均隨機等待 1–3 秒。`site:` 補查需由可替換的網路搜尋工具提供；未設定供應者時，程式會標示待補查。大量補查前會停止並等待使用者決定。
 
-工商時報使用 `www.ctee.com.tw/search/{關鍵字}`，讀取前及遇到錯誤時檢查 `robots.txt`。2026-12-10 實測站內搜尋回傳 HTTP 403，因此當時無法核對結果清單、續載及刊登日期欄位。站內搜尋受限時會保留已確認的結果並標示部分完成。
+工商時報啟用後使用 `www.ctee.com.tw/search/{關鍵字}`，讀取前及遇到錯誤時檢查 `robots.txt`。2026-12-10 實測站內搜尋回傳 HTTP 403，因此當時無法核對結果清單、續載及刊登日期欄位。站內搜尋受限時會保留已確認的結果並標示部分完成。
 
-可用 `--source chinatimes-news` 搜尋 Free News API 索引中的 `www.chinatimes.com` 文章。程式依原文網域篩選，同網域的其他發布者也可收錄。缺少可核對的刊登日期時，採用 API 的 `published_at`，報告會標示日期回退。時間窗最多七個台北日曆日，包含起訖日。單次完整查詢至少送出 57 次請求，分頁另計。可將 `FNA_KEY` 設在執行環境，或依 `.env.example` 把金鑰加進專案根目錄的 `.env`。選取此來源時，CLI 會在未設定環境變數的情況下讀取 `.env`。
+啟用 `chinatimes-news` 後，可用 `--source chinatimes-news` 搜尋 Free News API 索引中的 `www.chinatimes.com` 文章。程式依原文網域篩選，同網域的其他發布者也可收錄。缺少可核對的刊登日期時，採用 API 的 `published_at`，報告會標示日期回退。時間窗最多七個台北日曆日，包含起訖日。單次完整查詢至少送出 57 次請求，分頁另計。可將 `FNA_KEY` 設在執行環境，或依 `.env.example` 把金鑰加進專案根目錄的 `.env`。選取此來源時，CLI 會在未設定環境變數的情況下讀取 `.env`。
 
 中時新聞網的結果必須在 API 提供的標題、摘要或內文中命中完整關鍵字。報告會標示命中欄位，並記下 API 候選中未見完整關鍵字的筆數。若 API 缺少摘要或內文，僅出現在缺少欄位中的命中也會被排除。
 
@@ -74,7 +80,13 @@ npm run search -- --source mof-law --start 2026-11-21 --end 2026-11-27
 
 法規共用系統以列表「資料日期」篩選，銀行局金融法規使用列表「發文日期」。搜尋結果保留民國日期原文。財政部與金管會法規共用系統的「最新訊息」只提供近三個月資料。若讀到末頁卻未跨過起日，報告標示部分完成，提醒另行補查。
 
-預設服務位址為 `http://127.0.0.1:3000`。以下請求會搜尋所有支援來源。
+## 瀏覽器介面與 HTTP API
+
+在介面選擇起訖日與來源，可把官方與媒體來源放在同一筆搜尋執行。選擇媒體來源時，從主題清單勾選至少一個關鍵字。服務依來源顯示搜尋進度，重新整理頁面可回到同一筆執行。若已有搜尋進行中，頁面會保留目前條件並提供執行中搜尋的連結。
+
+歷史合併服務的 SQLite 紀錄及 `OUTPUT_DIR` 下的 CLI 輸出（預設為 `./output`）。同一執行 ID 以 SQLite 保存的輸出為準。只有 JSON 的執行可瀏覽並下載 JSON，開始時間標示為未知。若啟用中時新聞網，請在服務環境提供 `FNA_KEY`。
+
+以下請求會搜尋全部已啟用的官方來源。若要選定來源，請在 JSON 中加上 `sourceIds` 字串陣列。選到媒體時，同時提供 `keywords` 字串陣列，值限於 `GET /search-options` 列出的關鍵字。
 
 ```sh
 curl -i http://127.0.0.1:3000/search-runs \
@@ -86,12 +98,15 @@ curl -i http://127.0.0.1:3000/search-runs \
 
 | 方法與路徑                                     | 用途                                                        |
 | ---------------------------------------------- | ----------------------------------------------------------- |
+| `GET /search-options`                         | 來源啟用狀態及主題關鍵字                                     |
+| `GET /search-runs`                            | 依開始時間排序的搜尋歷史                                     |
 | `GET /healthz`                                 | 服務健康檢查                                                |
 | `GET /search-runs/<runId>`                     | 整體狀態，以及 `sources` 內各來源的狀態、停止原因和最後頁次 |
+| `GET /search-runs/<runId>/results`            | 依來源與原文網址合併的結果和待補查項目                       |
 | `GET /search-runs/<runId>/search-report.md`    | 下載搜尋報告                                                |
 | `GET /search-runs/<runId>/search-results.json` | 下載可交給 dot 的搜尋結果                                   |
 
-搜尋完成（`complete`）或部分完成（`partial`）時，可下載兩份輸出。等待輸出期間，下載回傳 `409`。服務目前同時執行一筆搜尋，忙碌時的新建請求也會回傳 `409`。服務重啟時，會依當次選定來源和已儲存的結果重建輸出。中斷或尚未開始的來源會列入待補查。
+搜尋完成（`complete`）或部分完成（`partial`）時，可下載兩份輸出。等待輸出期間，下載回傳 `409`。服務目前同時執行一筆搜尋，忙碌時的新建請求回傳 `409`，並提供 `activeRunId` 和 `Location`。服務重啟時，會依當次選定來源和已儲存的結果重建輸出。中斷或尚未開始的來源會列入待補查。
 
 JSON 的 `items` 包含各來源的搜尋結果，每筆保有發布者 `publisher`、來源和日期依據。`keywordSearches` 記錄媒體關鍵字的查詢過程。`announcements` 保留官方結果的相容格式。這些欄位固定輸出陣列，沒有對應資料時為空陣列。`source` 在單一來源時提供來源摘要，多來源時為 `null`。
 
@@ -108,7 +123,8 @@ CLI 與 HTTP 共用[搜尋執行模組](src/search-runs.ts)，由該模組依[�
 ```sh
 docker build -t financial-tax-news .
 docker run --rm -p 127.0.0.1:3000:3000 \
-  -v financial-tax-news-data:/data financial-tax-news
+  -v financial-tax-news-data:/data \
+  -v "$PWD/output:/app/output:ro" financial-tax-news
 ```
 
 部署一個服務實例，並將 `DATA_DIR` 掛到可寫入的持久磁碟，讓 SQLite 中的執行紀錄和兩份輸出能跨重啟保留。環境變數為 `HOST`、`PORT`、`DATA_DIR`；一般啟動預設 `127.0.0.1`、`3000`、`./data`，容器預設 `0.0.0.0`、`3000`、`/data`。此版本的 API 沒有身分驗證，部署在私有網路或由具身分驗證的閘道對外提供。

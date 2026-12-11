@@ -37,6 +37,3 @@ export const mediaSearchProfiles = [
 ] as const;
 
 export const defaultMediaSearchProfile = mediaSearchProfiles[0];
-export const defaultMediaSourceIds = defaultMediaSearchProfile.sources
-  .map(({ id }) => id)
-  .filter((id) => id !== "ctee-news" && id !== "chinatimes-news");

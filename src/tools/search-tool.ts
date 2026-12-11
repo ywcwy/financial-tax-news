@@ -1,3 +1,4 @@
+import type { MediaSearchTopic } from "../media-search-settings.ts";
 import type {
   SearchItem,
   KeywordMatch,
@@ -26,7 +27,7 @@ export interface SourceDefinition {
   id: string;
   publisher: Publisher;
   section?: string;
-  createTool(): SearchTool;
+  createTool(topics?: readonly MediaSearchTopic[]): SearchTool;
 }
 
 export type SearchEvidence =

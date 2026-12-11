@@ -7,6 +7,7 @@ RUN npm ci --omit=dev \
   && mkdir /data \
   && chown -R node:node /data /ms-playwright
 COPY src/ ./src/
+COPY search-sources.json ./
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DATA_DIR=/data
 USER node
 EXPOSE 3000

@@ -342,13 +342,13 @@ export function createChinaTimesSource(): SourceDefinition {
   return {
     id: "chinatimes-news",
     publisher: { kind: "media", name: siteName },
-    createTool: () => ({
+    createTool: (topics) => ({
       target: {
         name: "中時新聞網（涵蓋範圍為 Free News API 索引）",
         url: endpoint,
       },
       async search(window, record, progress) {
-        const keywords = uniqueMediaKeywords();
+        const keywords = uniqueMediaKeywords(topics);
         const key = process.env.FNA_KEY?.trim() ?? "";
         const request = pacedFetch(fetch);
         const historyIssues = new Map<string, number>();

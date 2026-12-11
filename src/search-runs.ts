@@ -1,3 +1,4 @@
+import type { MediaSearchTopic } from "./media-search-settings.ts";
 import { join } from "node:path";
 import { buildReport, buildResults, type CompletedSource } from "./report.ts";
 import { defaultSearchProfile } from "./search-catalog.ts";
@@ -122,11 +123,16 @@ export function openSearchRuns(
     throw error;
   }
 
-  function describeSource(definition: SourceDefinition): {
+  function describeSource(
+    definition: SourceDefinition,
+    mediaTopics?: readonly MediaSearchTopic[],
+  ): {
     source: RunSource;
     tool: SearchTool;
   } {
-    const tool = definition.createTool();
+    const tool = definition.createTool(
+      definition.publisher.kind === "media" ? mediaTopics : undefined,
+    );
     return {
       source: {
         ...tool.target,
@@ -144,7 +150,12 @@ export function openSearchRuns(
       {
         sourceIds,
         exportDirectory,
-      }: { sourceIds?: readonly string[]; exportDirectory?: string } = {},
+        mediaTopics,
+      }: {
+        sourceIds?: readonly string[];
+        exportDirectory?: string;
+        mediaTopics?: readonly MediaSearchTopic[];
+      } = {},
     ) {
       const selected =
         sourceIds === undefined
@@ -158,7 +169,9 @@ export function openSearchRuns(
           `來源須為 ${sources.map(({ id }) => id).join(" 或 ")}。`,
         );
       }
-      const plan = selected.map(describeSource);
+      const plan = selected.map((definition) =>
+        describeSource(definition, mediaTopics),
+      );
       const runId = store.createRun(
         window,
         plan.map(({ source }) => source),
@@ -227,6 +240,7 @@ export function openSearchRuns(
 
       return { runId, completion: execute() };
     },
+    listRuns: store.listRuns,
     getRun: store.getRun,
     getArtifacts: store.getArtifacts,
     close: store.close,

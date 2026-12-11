@@ -882,6 +882,7 @@ export function createUdnSource(options: UdnOptions = {}): SourceDefinition {
     id: "udn-news",
     publisher: { kind: "media", name: "聯合新聞網" },
     section: "站內搜尋",
-    createTool: () => createUdnSearchTool(options),
+    createTool: (topics = options.topics) =>
+      createUdnSearchTool({ ...options, topics }),
   };
 }

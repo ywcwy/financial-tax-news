@@ -20,8 +20,11 @@ function run(
 ) {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-chinatimes-cli-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const config = join(directory, "sources.json");
+  writeFileSync(config, JSON.stringify({ "chinatimes-news": true }));
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    SEARCH_SOURCES_CONFIG: config,
     FNA_KEY: "placeholder-test-key",
     FNA_FIXTURE: mode === "dotenv" ? "empty" : mode,
   };

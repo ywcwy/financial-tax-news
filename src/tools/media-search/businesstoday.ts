@@ -279,11 +279,11 @@ export function createBusinessTodaySource({
     id: "businesstoday-news",
     publisher: { kind: "media", name: "今週刊" },
     section: "站內搜尋",
-    createTool: () => ({
+    createTool: (selectedTopics = topics) => ({
       target: { name: "今週刊「站內搜尋」", url: searchRoot.href },
       async search(window, record, progress) {
         const sendRequest = pacedFetch(request, wait, random);
-        const keywords = uniqueMediaKeywords(topics);
+        const keywords = uniqueMediaKeywords(selectedTopics);
         const pending: Array<
           Awaited<ReturnType<typeof searchKeyword>> & { followUps: FollowUp[] }
         > = [];

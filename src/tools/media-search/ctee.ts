@@ -187,12 +187,12 @@ export function createCteeSource({
     id: "ctee-news",
     publisher: { kind: "media", name: "工商時報" },
     section: "站內搜尋",
-    createTool: () => ({
+    createTool: (selectedTopics = topics) => ({
       target: { name: "工商時報「站內搜尋」", url: searchRoot.href },
       async search(window, record, progress) {
         const sendRequest = pacedFetch(request, wait, random);
         const readRules = () => readRobots(origin, sendRequest, userAgent);
-        const keywords = uniqueMediaKeywords(topics);
+        const keywords = uniqueMediaKeywords(selectedTopics);
         const pending: (Keyword & {
           reason: string;
           confirmedListingIds: ReadonlySet<string>;

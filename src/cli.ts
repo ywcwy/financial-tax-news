@@ -6,13 +6,13 @@ import { defaultSearchProfile } from "./search-catalog.ts";
 import {
   createMediaSources,
   defaultMediaSearchProfile,
-  defaultMediaSourceIds,
 } from "./media-search-catalog.ts";
 import { uniqueMediaKeywords } from "./media-search-settings.ts";
 import { openSearchRuns } from "./search-runs.ts";
 import { searchWindow } from "./search.ts";
 import { createEndpointSiteSearch } from "./tools/site-search.ts";
 import { validateChinaTimesWindow } from "./tools/media-search/chinatimes.ts";
+import { enabledSources } from "./source-switches.ts";
 
 const usage =
   "npm run search -- --start YYYY-MM-DD --end YYYY-MM-DD [--profile official|media] [--source ID ...] [--output directory]";
@@ -40,18 +40,23 @@ async function main(argv: string[]) {
         ? defaultMediaSearchProfile
         : null;
   if (!profile) throw new Error("搜尋設定須為 official 或 media。");
-  const availableSourceIds = profile.sources.map(({ id }) => id);
-  const defaultSourceIds =
-    profileName === "media" ? defaultMediaSourceIds : availableSourceIds;
+  const registeredSources = new Set<string>(
+    profile.sources.map(({ id }) => id),
+  );
+  const activeSources = enabledSources(profile.sources);
+  const enabledIds = activeSources.map(({ id }) => id);
   if (values.help) {
     const outputHint = `預設輸出到 output/${profileName}，只選部分來源時依來源 ID 建立子目錄。`;
+    const disabledIds = [...registeredSources].filter(
+      (id) => !enabledIds.includes(id),
+    );
     console.log(
-      `${usage}\n媒體與官方來源分開執行及輸出。可重複使用 --source。\n預設來源：${defaultSourceIds.join("、")}。\n可用來源：${availableSourceIds.join("、")}。\n時區為 ${profile.timeZone}，含起訖日。結束碼：0 完成、2 部分完成、1 指令或輸出錯誤。`,
+      `${usage}\n媒體與官方來源分開執行及輸出。可重複使用 --source 選取已啟用的來源。\n已啟用來源：${enabledIds.join("、") || "無"}。\n已停用來源：${disabledIds.join("、") || "無"}。\n來源開關設定於 search-sources.json。\n時區為 ${profile.timeZone}，含起訖日。結束碼：0 完成、2 部分完成、1 指令或輸出錯誤。`,
     );
     console.log(outputHint);
     if (profileName === "media") {
       console.log(
-        "中時新聞網可用 --source chinatimes-news 選取，需設定 FNA_KEY，時間窗最多七天。",
+        "中時新聞網啟用後可用 --source chinatimes-news 選取，需設定 FNA_KEY，時間窗最多七天。",
       );
       console.log(
         "媒體補查：--site-search-endpoint URL [--ctee-fallback-keyword 關鍵字 ...] [--businesstoday-fallback-keyword 關鍵字 ...]",
@@ -64,13 +69,23 @@ async function main(argv: string[]) {
     values.end ?? "",
     profile.timeZone,
   );
-  const requestedSources = new Set(values.source ?? defaultSourceIds);
-  const selectedSourceIds = availableSourceIds.filter((id) =>
-    requestedSources.has(id),
+  const requestedSources = new Set(values.source ?? enabledIds);
+  const unknown = [...requestedSources].filter(
+    (id) => !registeredSources.has(id),
   );
-  if (selectedSourceIds.length !== requestedSources.size) {
-    throw new Error(`來源須為 ${availableSourceIds.join(" 或 ")}。`);
+  if (unknown.length) {
+    throw new Error(`此搜尋設定沒有來源 ${unknown.join("、")}。`);
   }
+  const selectedSourceIds = enabledIds.filter((id) => requestedSources.has(id));
+  if (selectedSourceIds.length !== requestedSources.size) {
+    const disabled = [...requestedSources].filter(
+      (id) => !enabledIds.includes(id),
+    );
+    throw new Error(
+      `搜尋來源 ${disabled.join("、")} 已停用。請先調整來源開關。`,
+    );
+  }
+  if (!selectedSourceIds.length) throw new Error("此搜尋設定沒有啟用的來源。");
   if (selectedSourceIds.includes("chinatimes-news")) {
     validateChinaTimesWindow(window);
     if (process.env.FNA_KEY === undefined) {
@@ -121,10 +136,9 @@ async function main(argv: string[]) {
         ctee: values["ctee-fallback-keyword"],
         businessToday: values["businesstoday-fallback-keyword"],
       })
-    : profile.sources;
+    : activeSources;
   const sourceDirectory =
-    selectedSourceIds.length === defaultSourceIds.length &&
-    defaultSourceIds.every((id) => requestedSources.has(id))
+    selectedSourceIds.length === enabledIds.length
       ? ""
       : selectedSourceIds.join("+");
   const directory =

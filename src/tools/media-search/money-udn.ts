@@ -841,6 +841,7 @@ export function createMoneyUdnSource(
     id: "money-udn-news",
     publisher: { kind: "media", name: "經濟日報" },
     section: "站內搜尋",
-    createTool: () => createMoneyUdnSearchTool(options),
+    createTool: (topics = options.topics) =>
+      createMoneyUdnSearchTool({ ...options, topics }),
   };
 }

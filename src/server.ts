@@ -9,7 +9,9 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("PORT must be an integer between 1 and 65535.");
 }
 
-const server = createSearchServer(directory);
+const server = createSearchServer(directory, undefined, {
+  outputDirectory: resolve(process.env.OUTPUT_DIR ?? "output"),
+});
 server.listen(port, host, () => {
   console.log(`Financial Tax News listening on ${host}:${port}`);
 });

@@ -1,0 +1,17 @@
+{
+  "mof-news": true,
+  "mof-law": true,
+  "fsc-law": true,
+  "banking-law": true,
+  "fsc-news": true,
+  "sfb-news": true,
+  "sfb-bulletin": true,
+  "ib-news": true,
+  "ib-announcements": true,
+  "udn-news": true,
+  "money-udn-news": true,
+  "ctee-news": false,
+  "businesstoday-news": true,
+  "business-weekly-news": true,
+  "chinatimes-news": false
+}

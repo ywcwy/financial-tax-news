@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,6 +16,7 @@ import type {
 import { searchWindow } from "../src/search.ts";
 import type { SearchSource } from "../src/tools/paginated-listing/scan.ts";
 import { paginatedListingTool } from "../src/tools/paginated-listing/index.ts";
+import { defaultSearchProfile } from "../src/search-catalog.ts";
 
 beforeEach((t) => {
   if ("mock" in t) t.mock.method(timers, "setTimeout", async () => {});
@@ -102,6 +103,47 @@ test("runs all nine default sources when an HTTP request only supplies dates", a
         ["ib-announcements", "read_failed"],
       ],
     );
+  } finally {
+    await stop(server);
+  }
+});
+
+test("rejects HTTP searches when all official sources are switched off", async (t) => {
+  const directory = mkdtempSync(
+    join(tmpdir(), "tax-radar-source-switch-http-"),
+  );
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const config = join(directory, "sources.json");
+  writeFileSync(
+    config,
+    JSON.stringify(
+      Object.fromEntries(
+        defaultSearchProfile.sources.map(({ id }) => [id, false]),
+      ),
+    ),
+  );
+  const previous = process.env.SEARCH_SOURCES_CONFIG;
+  process.env.SEARCH_SOURCES_CONFIG = config;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SEARCH_SOURCES_CONFIG;
+    else process.env.SEARCH_SOURCES_CONFIG = previous;
+  });
+  const localFetch = globalThis.fetch;
+  const sourceFetch = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("Unexpected source request");
+  });
+  const server = createSearchServer(directory);
+  try {
+    const base = await listen(server);
+    const response = await localFetch(`${base}/search-runs`, {
+      method: "POST",
+      body: JSON.stringify({ start: window.start, end: window.end }),
+    });
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {
+      error: "目前沒有啟用的官方搜尋來源。",
+    });
+    assert.equal(sourceFetch.mock.callCount(), 0);
   } finally {
     await stop(server);
   }
@@ -581,6 +623,334 @@ test("keeps saved artifacts and recovers running rows from a legacy database", a
     assert.equal(recovered.status, "partial");
     assert.equal(recovered.source.url, source.url);
     assert.equal(recovered.followUps[0].page, 2);
+  } finally {
+    await stop(server);
+  }
+});
+
+test("serves the browser workspace and its configured sources and keywords", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-browser-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const server = createSearchServer(directory);
+  try {
+    const base = await listen(server);
+    const home = await fetch(base);
+    assert.equal(home.status, 200);
+    assert.match(await home.text(), /財稅雷達/);
+    const options = await fetch(`${base}/search-options`);
+    assert.equal(options.status, 200);
+    const {
+      sources,
+      topics,
+    }: {
+      sources: { kind: string; enabled: boolean; id: string }[];
+      topics: { keywords: string[] }[];
+    } = await options.json();
+    assert.equal(
+      sources.filter((entry) => entry.kind === "government" && entry.enabled)
+        .length,
+      9,
+    );
+    assert.equal(
+      sources.filter((entry) => entry.kind === "media" && entry.enabled).length,
+      4,
+    );
+    assert.deepEqual(
+      sources.filter((entry) => !entry.enabled).map((entry) => entry.id),
+      ["ctee-news", "chinatimes-news"],
+    );
+    assert.equal(topics.length, 4);
+    assert.equal(
+      new Set(topics.flatMap((topic: { keywords: string[] }) => topic.keywords))
+        .size,
+      57,
+    );
+  } finally {
+    await stop(server);
+  }
+});
+
+test("submits one mixed run with only selected media keywords and links a busy caller to it", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-mixed-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const server = createSearchServer(directory, [
+    {
+      id: "official",
+      publisher: { name: "財政部", kind: "government" },
+      createTool: () => ({
+        target: source,
+        async search(window) {
+          assert.equal(window.timeZone, "Asia/Taipei");
+          await gate;
+          return { status: "complete", stopReason: "end_of_listing" };
+        },
+      }),
+    },
+    {
+      id: "media",
+      publisher: { name: "Example News", kind: "media" },
+      createTool: (topics) => ({
+        target: source,
+        async search(_window, record) {
+          for (const keyword of new Set(
+            topics?.flatMap((topic) => topic.keywords),
+          )) {
+            record({
+              items: [],
+              followUps: [
+                { reason: "coverage_unverified", detail: "補查媒體涵蓋範圍" },
+              ],
+              search: {
+                keyword,
+                topicIds: [],
+                collectionMethod: "not_run",
+                query: "",
+              },
+            });
+          }
+          return { status: "partial", stopReason: "coverage_unverified" };
+        },
+      }),
+    },
+  ]);
+  try {
+    const base = await listen(server);
+    const submit = (body: object) =>
+      fetch(`${base}/search-runs`, {
+        method: "POST",
+        body: JSON.stringify({ ...window, ...body }),
+      });
+    for (const condition of [
+      { sourceIds: [] },
+      { sourceIds: ["unknown"] },
+      { sourceIds: ["media"] },
+      { sourceIds: ["media"], keywords: ["自訂關鍵字"] },
+      { sourceIds: ["official"], start: "2026-02-30" },
+    ]) {
+      assert.equal((await submit(condition)).status, 400);
+    }
+    const accepted = await submit({
+      sourceIds: ["official", "media"],
+      keywords: ["遺產稅"],
+    });
+    assert.equal(accepted.status, 202);
+    const path = accepted.headers.get("Location");
+    assert.ok(path);
+    const refreshed = await (await fetch(base + path)).json();
+    assert.deepEqual(
+      refreshed.sources.map(({ status }: { status: string }) => status),
+      ["running", "pending"],
+    );
+    const busy = await submit({ sourceIds: ["official"] });
+    assert.equal(busy.status, 409);
+    assert.equal(busy.headers.get("Location"), path);
+    assert.equal((await busy.json()).activeRunId, refreshed.runId);
+    release();
+    const output = await fetch(`${base}${path}/search-results.json`);
+    assert.equal(output.status, 200);
+    const result = await output.json();
+    assert.equal(result.status, "partial");
+    assert.deepEqual(
+      result.keywordSearches.map(({ keyword }: { keyword: string }) => keyword),
+      ["遺產稅"],
+    );
+    assert.equal(result.followUps[0].detail, "補查媒體涵蓋範圍");
+  } finally {
+    release();
+    await stop(server);
+  }
+});
+
+test("browses CLI history read-only, prefers SQLite and preserves ungrouped downloads", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-history-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const outputDirectory = join(directory, "output");
+  const cli = join(outputDirectory, "media", "disabled");
+  const jsonOnly = join(outputDirectory, "legacy");
+  mkdirSync(cli, { recursive: true });
+  mkdirSync(jsonOnly, { recursive: true });
+  const id = "00000000-0000-0000-0000-000000000003";
+  const legacyId = "00000000-0000-0000-0000-000000000004";
+  const mediaSource = {
+    id: "ctee-news",
+    name: "工商時報",
+    url: "https://www.ctee.com.tw/",
+  };
+  const article = {
+    title: "SQLite 保存的報導",
+    url: "https://www.ctee.com.tw/news/123",
+    publicationDate: window.end,
+    dateBasis: {
+      field: "刊登日期",
+      raw: window.end,
+      sourceUrl: mediaSource.url,
+    },
+    publisher: { kind: "media", name: "工商時報" },
+    source: mediaSource,
+  };
+  const saved = {
+    runId: id,
+    window,
+    status: "partial",
+    sources: [
+      { ...mediaSource, publisher: article.publisher, status: "partial" },
+    ],
+    items: [
+      { ...article, keywordMatches: [{ keyword: "贈與稅" }] },
+      { ...article, keywordMatches: [{ keyword: "遺產稅" }] },
+      {
+        ...article,
+        source: { ...mediaSource, id: "udn-news", name: "聯合新聞網" },
+      },
+    ],
+    followUps: [{ sourceId: mediaSource.id, detail: "涵蓋範圍待確認" }],
+  };
+  const dbPath = join(cli, "search.sqlite");
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    CREATE TABLE search_runs (id TEXT PRIMARY KEY, source_url TEXT, start_date TEXT,
+      end_date TEXT, time_zone TEXT, started_at TEXT, status TEXT, stop_reason TEXT);
+    CREATE TABLE search_artifacts (run_id TEXT, report TEXT, results TEXT);
+  `);
+  db.prepare("INSERT INTO search_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+    id,
+    article.url,
+    window.start,
+    window.end,
+    window.timeZone,
+    "2026-12-11 01:00:00",
+    "partial",
+    null,
+  );
+  db.prepare("INSERT INTO search_artifacts VALUES (?, ?, ?)").run(
+    id,
+    "# SQLite report",
+    JSON.stringify(saved),
+  );
+  db.close();
+  writeFileSync(
+    join(cli, "search-results.json"),
+    JSON.stringify({ ...saved, items: [] }),
+  );
+  writeFileSync(join(jsonOnly, "search-report.md"), "Unrelated report");
+  const server = createSearchServer(join(directory, "data"), undefined, {
+    outputDirectory,
+  });
+  try {
+    const base = await listen(server);
+    const list = async () => (await fetch(`${base}/search-runs`)).json();
+    assert.deepEqual(
+      (await list()).map(({ runId }: { runId: string }) => runId),
+      [id],
+    );
+    const exported = JSON.stringify({ ...saved, runId: legacyId });
+    writeFileSync(join(jsonOnly, "search-results.json"), exported);
+    const entries = await list();
+    assert.deepEqual(
+      entries.map(({ runId }: { runId: string }) => runId),
+      [id, legacyId],
+    );
+    assert.equal(entries[0].startedAt, "2026-12-11T01:00:00Z");
+    assert.equal(entries[1].startedAt, null);
+    const path = `${base}/search-runs/${id}`;
+    const status = await (await fetch(path)).json();
+    assert.equal(status.sources[0].id, "ctee-news");
+    const results = await (await fetch(`${path}/results`)).json();
+    assert.equal(results.items.length, 2);
+    assert.deepEqual(results.items[0].keywords, ["贈與稅", "遺產稅"]);
+    assert.equal(results.items[0].title, article.title);
+    assert.deepEqual(results.items[0].dateBasis, article.dateBasis);
+    assert.equal(results.followUps[0].detail, "涵蓋範圍待確認");
+    const download = await fetch(`${path}/search-results.json`);
+    assert.match(
+      download.headers.get("Content-Disposition") ?? "",
+      /attachment/,
+    );
+    assert.equal(await download.text(), JSON.stringify(saved));
+    assert.equal(
+      await (await fetch(`${path}/search-report.md`)).text(),
+      "# SQLite report",
+    );
+    const legacyPath = `${base}/search-runs/${legacyId}`;
+    assert.equal(
+      await (await fetch(`${legacyPath}/search-results.json`)).text(),
+      exported,
+    );
+    assert.equal((await fetch(`${legacyPath}/search-report.md`)).status, 404);
+    const readOnly = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      assert.equal(
+        readOnly
+          .prepare(
+            "SELECT count(*) AS count FROM sqlite_master WHERE type = 'table'",
+          )
+          .get()?.count,
+        2,
+      );
+    } finally {
+      readOnly.close();
+    }
+  } finally {
+    await stop(server);
+  }
+});
+
+test("uses the loaded source override and enforces the China Times window and keywords", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-media-override-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const config = join(directory, "switches.json");
+  writeFileSync(config, '{"chinatimes-news":true,"mof-news":false}');
+  const previous = {
+    SEARCH_SOURCES_CONFIG: process.env.SEARCH_SOURCES_CONFIG,
+    FNA_KEY: process.env.FNA_KEY,
+  };
+  process.env.SEARCH_SOURCES_CONFIG = config;
+  process.env.FNA_KEY = "";
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const server = createSearchServer(directory);
+  try {
+    const base = await listen(server);
+    const { sources }: { sources: { id: string; enabled: boolean }[] } = await (
+      await fetch(`${base}/search-options`)
+    ).json();
+    assert.equal(
+      sources.find(({ id }) => id === "chinatimes-news")?.enabled,
+      true,
+    );
+    assert.equal(sources.find(({ id }) => id === "mof-news")?.enabled, false);
+    assert.equal(sources.find(({ id }) => id === "fsc-law")?.enabled, true);
+    const submit = (body: object) =>
+      fetch(`${base}/search-runs`, {
+        method: "POST",
+        body: JSON.stringify({ ...window, ...body }),
+      });
+    const disabled = await submit({ sourceIds: ["mof-news"] });
+    assert.equal(disabled.status, 400);
+    assert.match((await disabled.json()).error, /已停用/);
+    const media = { sourceIds: ["chinatimes-news"], keywords: ["遺產稅"] };
+    const tooLong = await submit({ ...media, end: "2026-12-09" });
+    assert.equal(tooLong.status, 400);
+    assert.match((await tooLong.json()).error, /最多七天/);
+    const accepted = await submit(media);
+    assert.equal(accepted.status, 202);
+    const path = accepted.headers.get("Location");
+    const download = await fetch(`${base}${path}/search-results.json`);
+    assert.equal(download.status, 200);
+    const result = await download.json();
+    assert.deepEqual(
+      result.keywordSearches.map(({ keyword }: { keyword: string }) => keyword),
+      ["遺產稅"],
+    );
+    assert.equal(result.sources[0].id, "chinatimes-news");
   } finally {
     await stop(server);
   }

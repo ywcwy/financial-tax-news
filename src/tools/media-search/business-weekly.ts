@@ -575,6 +575,6 @@ export function createBusinessWeeklySource(
     id: "business-weekly-news",
     publisher: { kind: "media", name: "商業周刊" },
     section: "站內搜尋",
-    createTool: () => createTool(options),
+    createTool: (topics = options.topics) => createTool({ ...options, topics }),
   };
 }

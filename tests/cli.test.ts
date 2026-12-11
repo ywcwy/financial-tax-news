@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,11 +14,13 @@ import { fileURLToPath } from "node:url";
 import { mediaSearchTopics } from "../src/media-search-settings.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+const noFetch = `data:text/javascript,${encodeURIComponent("globalThis.fetch = () => process.exit(99);")}`;
 
 test("rejects a China Times window longer than seven days before any search", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-chinatimes-window-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const noFetch = `data:text/javascript,${encodeURIComponent("globalThis.fetch = () => process.exit(99);")}`;
+  const config = join(directory, "sources.json");
+  writeFileSync(config, JSON.stringify({ "chinatimes-news": true }));
   const result = spawnSync(
     process.execPath,
     [
@@ -30,11 +38,101 @@ test("rejects a China Times window longer than seven days before any search", (t
       "--end",
       "2026-12-09",
     ],
-    { cwd: directory, encoding: "utf8", timeout: 15_000 },
+    {
+      cwd: directory,
+      env: { ...process.env, SEARCH_SOURCES_CONFIG: config },
+      encoding: "utf8",
+      timeout: 15_000,
+    },
   );
   assert.ifError(result.error);
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /中國時報.*最多七天/);
+});
+
+test("rejects both disabled media sources before any search or output", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-disabled-media-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      noFetch,
+      cli,
+      "--profile",
+      "media",
+      "--source",
+      "ctee-news",
+      "--source",
+      "chinatimes-news",
+      "--start",
+      "2026-12-02",
+      "--end",
+      "2026-12-03",
+    ],
+    {
+      cwd: directory,
+      env: { ...process.env, SEARCH_SOURCES_CONFIG: "" },
+      encoding: "utf8",
+      timeout: 15_000,
+    },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /ctee-news、chinatimes-news 已停用/);
+  assert.equal(existsSync(join(directory, "output")), false);
+});
+
+test("honors a local source switch without changing other official defaults", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-source-switch-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const config = join(directory, "sources.json");
+  writeFileSync(config, JSON.stringify({ "mof-news": false }));
+  const offlineFetch = `data:text/javascript,${encodeURIComponent(`
+    import timers from "node:timers/promises";
+    timers.setTimeout = async () => {};
+    globalThis.fetch = async () => new Response(null, { status: 503 });
+  `)}`;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--disable-warning=ExperimentalWarning",
+      "--import",
+      offlineFetch,
+      cli,
+      "--start",
+      "2026-12-02",
+      "--end",
+      "2026-12-03",
+    ],
+    {
+      cwd: directory,
+      env: { ...process.env, SEARCH_SOURCES_CONFIG: config },
+      encoding: "utf8",
+      timeout: 15_000,
+    },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 2, result.stderr);
+  const output = JSON.parse(
+    readFileSync(
+      join(directory, "output", "official", "search-results.json"),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(
+    output.sources.map(({ id }: { id: string }) => id),
+    [
+      "mof-law",
+      "fsc-law",
+      "banking-law",
+      "fsc-news",
+      "sfb-news",
+      "sfb-bulletin",
+      "ib-news",
+      "ib-announcements",
+    ],
+  );
 });
 
 test("searches all nine sources by default and accepts one or more explicit sources via CLI", (t) => {
@@ -414,6 +512,8 @@ for (const { id, option, host, searchPath, articlePath } of [
   test(`runs only explicitly selected ${id} fallback queries through a configured endpoint`, (t) => {
     const directory = mkdtempSync(join(tmpdir(), "tax-radar-ctee-cli-"));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const config = join(directory, "sources.json");
+    writeFileSync(config, JSON.stringify({ [id]: true }));
     const offlineFetch = `data:text/javascript,${encodeURIComponent(`
     import timers from "node:timers/promises";
     timers.setTimeout = async () => {};
@@ -456,7 +556,12 @@ for (const { id, option, host, searchPath, articlePath } of [
         option,
         "所得稅",
       ],
-      { cwd: directory, encoding: "utf8", timeout: 15_000 },
+      {
+        cwd: directory,
+        env: { ...process.env, SEARCH_SOURCES_CONFIG: config },
+        encoding: "utf8",
+        timeout: 15_000,
+      },
     );
     assert.ifError(result.error);
     assert.equal(result.status, 2, result.stderr);

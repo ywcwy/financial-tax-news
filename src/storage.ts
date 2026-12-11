@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import type {
   Publisher,
   RunSource,
@@ -90,6 +90,14 @@ export function openSearchStore(path: string) {
     ) {
       db.exec("ALTER TABLE search_run_sources ADD COLUMN section TEXT");
     }
+    if (
+      !db
+        .prepare("PRAGMA table_info(search_runs)")
+        .all()
+        .some(({ name }) => name === "started_at")
+    ) {
+      db.exec("ALTER TABLE search_runs ADD COLUMN started_at TEXT");
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.close();
@@ -108,67 +116,14 @@ export function openSearchStore(path: string) {
     }
   }
 
-  function getRun(id: string) {
-    const row = db
-      .prepare(
-        `
-      SELECT id, source_url, start_date, end_date, time_zone, status, stop_reason,
-        (SELECT MAX(json_extract(evidence, '$.requested'))
-         FROM search_pages WHERE run_id = search_runs.id) AS last_page
-      FROM search_runs WHERE id = ?
-    `,
-      )
-      .get(id);
-    if (!row) return undefined;
-    const sources = db
-      .prepare(
-        `
-      SELECT source_id, name, section, url, publisher, government_department, status, stop_reason,
-        (SELECT MAX(json_extract(evidence, '$.requested'))
-         FROM search_source_evidence AS evidence
-         WHERE evidence.run_id = source.run_id AND evidence.source_id = source.source_id) AS last_page
-      FROM search_run_sources AS source WHERE run_id = ? ORDER BY position
-    `,
-      )
-      .all(id)
-      .map((source): SourceProgress => ({
-        id: String(source.source_id),
-        name: String(source.name),
-        url: String(source.url),
-        ...(typeof source.section === "string" && {
-          section: source.section,
-        }),
-        publisher:
-          typeof source.publisher === "string"
-            ? (JSON.parse(source.publisher) as Publisher)
-            : typeof source.government_department === "string"
-              ? { kind: "government", name: source.government_department }
-              : null,
-        status: source.status as SourceProgress["status"],
-        stopReason: source.stop_reason as SourceProgress["stopReason"],
-        lastPage: source.last_page as number | null,
-      }));
-    return {
-      runId: id,
-      sourceUrl: sources.length > 1 ? null : row.source_url,
-      window: {
-        start: String(row.start_date),
-        end: String(row.end_date),
-        timeZone: String(row.time_zone),
-      },
-      status: row.status,
-      stopReason: row.stop_reason,
-      lastPage: sources.length === 1 ? sources[0].lastPage : row.last_page,
-      sources,
-    };
-  }
+  const reader = readSearchStore(db);
 
   return {
     createRun(window: SearchWindow, sources: RunSource[]) {
       const id = randomUUID();
       transaction(() => {
         db.prepare(
-          "INSERT INTO search_runs (id, source_url, start_date, end_date, time_zone) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO search_runs (id, source_url, start_date, end_date, time_zone, started_at) VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))",
         ).run(id, sources[0].url, window.start, window.end, window.timeZone);
         const addSource = db.prepare(`
           INSERT INTO search_run_sources (run_id, source_id, position, name, section, url, publisher)
@@ -238,7 +193,7 @@ export function openSearchStore(path: string) {
       return db
         .prepare("SELECT id FROM search_runs WHERE status = 'running'")
         .all()
-        .flatMap((row) => getRun(String(row.id)) ?? []);
+        .flatMap((row) => reader.getRun(String(row.id)) ?? []);
     },
     finalize(
       id: string,
@@ -285,17 +240,120 @@ export function openSearchStore(path: string) {
         "UPDATE search_runs SET status = 'failed', stop_reason = 'internal_error' WHERE id = ? AND status = 'running'",
       ).run(id);
     },
+    ...reader,
+    close() {
+      db.close();
+    },
+  };
+}
+
+export interface RunSummary {
+  runId: string;
+  window: SearchWindow;
+  startedAt: string | null;
+  status: string;
+  stopReason: string | null;
+}
+
+function describeRun(row: Record<string, SQLOutputValue>): RunSummary {
+  const started = typeof row.started_at === "string" ? row.started_at : null;
+  return {
+    runId: String(row.id),
+    window: {
+      start: String(row.start_date),
+      end: String(row.end_date),
+      timeZone: String(row.time_zone),
+    },
+    startedAt:
+      started && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(started)
+        ? started.replace(" ", "T") + "Z"
+        : null,
+    status: String(row.status),
+    stopReason: typeof row.stop_reason === "string" ? row.stop_reason : null,
+  };
+}
+
+export function readSearchStore(db: DatabaseSync) {
+  const tables = new Set(
+    db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map(({ name }) => name),
+  );
+  const sourceColumns = new Set(
+    db
+      .prepare("PRAGMA table_info(search_run_sources)")
+      .all()
+      .map(({ name }) => name),
+  );
+  const lastPage = tables.has("search_pages")
+    ? "(SELECT MAX(json_extract(evidence, '$.requested')) FROM search_pages WHERE run_id = search_runs.id)"
+    : "NULL";
+  const sourceLastPage = tables.has("search_source_evidence")
+    ? "(SELECT MAX(json_extract(evidence, '$.requested')) FROM search_source_evidence WHERE run_id = source.run_id AND source_id = source.source_id)"
+    : "NULL";
+
+  function getRun(id: string) {
+    const row = db
+      .prepare(
+        `
+      SELECT *, ${lastPage} AS last_page
+      FROM search_runs WHERE id = ?
+    `,
+      )
+      .get(id);
+    if (!row) return undefined;
+    const sources = sourceColumns.size
+      ? db
+          .prepare(
+            `
+      SELECT source.*, ${sourceLastPage} AS last_page
+      FROM search_run_sources AS source WHERE run_id = ? ORDER BY position
+    `,
+          )
+          .all(id)
+          .map((source): SourceProgress => ({
+            id: String(source.source_id),
+            name: String(source.name),
+            url: String(source.url),
+            ...(typeof source.section === "string" && {
+              section: source.section,
+            }),
+            publisher:
+              typeof source.publisher === "string"
+                ? (JSON.parse(source.publisher) as Publisher)
+                : typeof source.government_department === "string"
+                  ? { kind: "government", name: source.government_department }
+                  : null,
+            status: source.status as SourceProgress["status"],
+            stopReason: source.stop_reason as SourceProgress["stopReason"],
+            lastPage: source.last_page as number | null,
+          }))
+      : [];
+    return {
+      ...describeRun(row),
+      sourceUrl: sources.length > 1 ? null : String(row.source_url),
+      lastPage: sources.length === 1 ? sources[0].lastPage : row.last_page,
+      sources,
+    };
+  }
+
+  return {
     getRun,
+    listRuns(): RunSummary[] {
+      return db
+        .prepare("SELECT * FROM search_runs ORDER BY rowid DESC")
+        .all()
+        .map(describeRun);
+    },
     getArtifacts(id: string) {
+      if (!tables.has("search_artifacts")) return undefined;
       const row = db
         .prepare(
           "SELECT report, results FROM search_artifacts WHERE run_id = ?",
         )
         .get(id);
       if (row) return { report: String(row.report), json: String(row.results) };
-    },
-    close() {
-      db.close();
     },
   };
 }
