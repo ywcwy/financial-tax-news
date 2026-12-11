@@ -37,7 +37,7 @@ npx playwright install chromium
 
 工商時報使用 `www.ctee.com.tw/search/{關鍵字}`，讀取前及遇到錯誤時檢查 `robots.txt`。2026-12-10 實測站內搜尋回傳 HTTP 403，因此當時無法核對結果清單、續載及刊登日期欄位。站內搜尋受限時會保留已確認的結果並標示部分完成。
 
-可用 `--source chinatimes-news` 單獨查看中國時報的待補查範圍。中時新聞網服務條款要求事前書面授權才能自動採集。此來源目前以部分完成輸出全部 57 個待補查關鍵字，站內搜尋及原文驗證均待取得授權後實測。 [中時新聞網服務條款](https://static.chinatimes.com/pages/customer-service.htm)
+可用 `--source chinatimes-news` 單獨查看中國時報的待補查範圍。程式先檢查 `robots.txt` 再確認首頁是否可讀取，遇到錯誤會重新檢查規則並輸出待補查範圍。2026-12-11 實測首頁回傳 HTTP 403，站內搜尋及原文欄位仍待驗證。
 
 若站內搜尋的 HTTP 403 回應明確指出工商時報已封鎖自動化存取，程式會重新讀取 `robots.txt`，停止工商時報站內請求及需回本站驗證原文的補查，並記錄待補查關鍵字。
 

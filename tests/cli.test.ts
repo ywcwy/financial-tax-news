@@ -9,11 +9,32 @@ import { mediaSearchTopics } from "../src/media-search-settings.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
-test("reports all China Times keywords as pending when automated access requires authorization", (t) => {
+test("rechecks robots and stops all China Times keywords after an HTTP 403", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-chinatimes-cli-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const offlineFetch = `data:text/javascript,${encodeURIComponent(
-    'globalThis.fetch = () => { console.error("Unexpected network request"); process.exit(99); };',
+    `import { writeFileSync } from "node:fs";
+    import timers from "node:timers/promises";
+    timers.setTimeout = async () => {};
+    const requests = [];
+    process.on("exit", () => writeFileSync("requests.json", JSON.stringify(requests)));
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      requests.push(url);
+      const expectedUrl = requests.length === 2
+        ? "https://www.chinatimes.com/"
+        : "https://www.chinatimes.com/robots.txt";
+      if (requests.length > 3 || url !== expectedUrl || init.redirect !== "manual") {
+        console.error("Unexpected network request", url);
+        process.exit(99);
+      }
+      if (requests.length === 2) {
+        return new Response("<title>Just a moment...</title>", {
+          status: 403, headers: { "Content-Type": "text/html", "cf-mitigated": "challenge" },
+        });
+      }
+      return new Response("User-agent: *\\nAllow: /");
+    };`,
   )}`;
   const result = spawnSync(
     process.execPath,
@@ -37,6 +58,14 @@ test("reports all China Times keywords as pending when automated access requires
   );
   assert.ifError(result.error);
   assert.equal(result.status, 2, result.stderr);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(directory, "requests.json"), "utf8")),
+    [
+      "https://www.chinatimes.com/robots.txt",
+      "https://www.chinatimes.com/",
+      "https://www.chinatimes.com/robots.txt",
+    ],
+  );
 
   const outputDirectory = join(directory, "output", "media", "chinatimes-news");
   const output = JSON.parse(
@@ -72,7 +101,8 @@ test("reports all China Times keywords as pending when automated access requires
     ).topicIds,
     ["inheritance-gift-tax", "high-asset-finance"],
   );
-  assert.match(output.followUps[0].detail, /57 個關鍵字.*書面授權/);
+  assert.match(output.followUps[0].detail, /57 個關鍵字.*HTTP 403/);
+  assert.equal(output.followUps[0].diagnostic.httpStatus, 403);
 
   const markdown = readFileSync(
     join(outputDirectory, "search-report.md"),
@@ -80,7 +110,7 @@ test("reports all China Times keywords as pending when automated access requires
   );
   assert.match(markdown, /發布者：中國時報/);
   assert.match(markdown, /部分完成/);
-  assert.match(markdown, /57 個關鍵字.*書面授權/);
+  assert.match(markdown, /57 個關鍵字.*HTTP 403/);
   assert.match(
     markdown,
     /\| 信託 \| inheritance-gift-tax、high-asset-finance \| not_run \|/,
