@@ -18,9 +18,10 @@ import { validateChinaTimesWindow } from "./tools/media-search/chinatimes.ts";
 import { enabledSources } from "./source-switches.ts";
 
 const assets = new Map([
-  ["/", ["index.html", "text/html"]],
-  ["/search-ui.css", ["search-ui.css", "text/css"]],
-  ["/search-ui.js", ["search-ui.js", "text/javascript"]],
+  ["/", ["index.html", "text/html; charset=utf-8"]],
+  ["/search-ui.css", ["search-ui.css", "text/css; charset=utf-8"]],
+  ["/search-ui.js", ["search-ui.js", "text/javascript; charset=utf-8"]],
+  ["/tax-leopard.png", ["tax-leopard.png", "image/png"]],
 ]);
 
 function sendJson(response: ServerResponse, status: number, body: unknown) {
@@ -136,7 +137,7 @@ export function createSearchServer(
         const [file, contentType] = asset;
         const content = readFileSync(new URL(`./web/${file}`, import.meta.url));
         response.writeHead(200, {
-          "Content-Type": `${contentType}; charset=utf-8`,
+          "Content-Type": contentType,
         });
         return response.end(content);
       }

@@ -253,9 +253,12 @@ export interface RunSummary {
   startedAt: string | null;
   status: string;
   stopReason: string | null;
+  sources: Pick<RunSource, "id" | "name" | "url">[];
 }
 
-function describeRun(row: Record<string, SQLOutputValue>): RunSummary {
+function describeRun(
+  row: Record<string, SQLOutputValue>,
+): Omit<RunSummary, "sources"> {
   const started = typeof row.started_at === "string" ? row.started_at : null;
   return {
     runId: String(row.id),
@@ -292,6 +295,12 @@ export function readSearchStore(db: DatabaseSync) {
   const sourceLastPage = tables.has("search_source_evidence")
     ? "(SELECT MAX(json_extract(evidence, '$.requested')) FROM search_source_evidence WHERE run_id = source.run_id AND source_id = source.source_id)"
     : "NULL";
+
+  const summarySources = sourceColumns.size
+    ? `(SELECT json_group_array(json_object('id', source_id, 'name', name, 'url', url))
+         FROM (SELECT source_id, name, url FROM search_run_sources
+               WHERE run_id = search_runs.id ORDER BY position))`
+    : "'[]'";
 
   function getRun(id: string) {
     const row = db
@@ -342,9 +351,14 @@ export function readSearchStore(db: DatabaseSync) {
     getRun,
     listRuns(): RunSummary[] {
       return db
-        .prepare("SELECT * FROM search_runs ORDER BY rowid DESC")
+        .prepare(
+          `SELECT *, ${summarySources} AS sources FROM search_runs ORDER BY rowid DESC`,
+        )
         .all()
-        .map(describeRun);
+        .map((row) => ({
+          ...describeRun(row),
+          sources: JSON.parse(String(row.sources)) as RunSummary["sources"],
+        }));
     },
     getArtifacts(id: string) {
       if (!tables.has("search_artifacts")) return undefined;

@@ -3,15 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>財稅雷達</title>
+    <title>財稅情豹員</title>
     <link rel="stylesheet" href="/search-ui.css" />
     <script type="module" src="/search-ui.js"></script>
   </head>
   <body>
     <header class="masthead">
       <div class="shell">
-        <p class="brand">財稅雷達</p>
-        <p class="subtitle">官方公告與媒體搜尋</p>
+        <img
+          class="brand-photo"
+          src="/tax-leopard.png"
+          width="68"
+          height="68"
+          alt=""
+        />
+        <div>
+          <p class="brand">財稅情豹員</p>
+          <p class="subtitle">官方公告與媒體搜尋</p>
+        </div>
       </div>
     </header>
     <main class="shell workspace">
@@ -19,8 +28,9 @@
         <h1 id="conditions-title">搜尋條件</h1>
         <form id="search-form">
           <fieldset>
-            <legend>時間窗</legend>
-            <p class="hint">台北時間，包含起日與訖日</p>
+            <legend>
+              搜尋起訖日 <small class="date-timezone">台北時間</small>
+            </legend>
             <div class="dates">
               <label>起日<input name="start" type="date" required /></label>
               <label>訖日<input name="end" type="date" required /></label>
@@ -28,11 +38,19 @@
           </fieldset>
           <fieldset>
             <legend>搜尋來源</legend>
+            <div class="source-actions">
+              <button type="button" id="select-all-sources" disabled>
+                全部勾選
+              </button>
+              <button type="button" id="clear-sources" disabled>
+                全部清除
+              </button>
+            </div>
             <div id="sources"></div>
           </fieldset>
           <fieldset id="keyword-section" hidden>
             <legend>
-              媒體關鍵字 <span class="count" id="keyword-count"></span>
+              媒體共用關鍵字 <span class="count" id="keyword-count"></span>
             </legend>
             <div class="keyword-controls">
               <label>主題<select id="topic"></select></label>
@@ -40,7 +58,13 @@
                 >篩選關鍵字<input type="search" id="keyword-filter"
               /></label>
             </div>
-            <div id="keywords" class="keyword-list"></div>
+            <div
+              id="keywords"
+              class="keyword-list"
+              role="group"
+              aria-label="可選媒體共用關鍵字"
+              tabindex="0"
+            ></div>
           </fieldset>
           <p id="form-message" class="form-message" role="status"></p>
           <button id="submit-search" class="primary" type="submit" disabled>
@@ -48,48 +72,38 @@
           </button>
         </form>
       </section>
-      <section class="run-panel" aria-labelledby="run-title">
-        <div class="card run-header">
-          <div class="section-heading">
-            <h2 id="run-title">搜尋執行</h2>
-            <label class="history-label"
-              >搜尋歷史<select id="history"></select
-            ></label>
-          </div>
-          <p id="history-message" class="hint" role="status"></p>
-          <p id="run-message" class="hint" role="status"></p>
-          <div id="run-detail" hidden>
-            <div class="run-summary">
-              <div>
-                <p id="run-window"></p>
-                <p class="hint" id="run-start"></p>
-              </div>
-              <span id="run-status" class="status"></span>
-            </div>
-            <ul class="progress-list" id="progress" aria-label="來源進度"></ul>
-          </div>
+      <section class="card run-panel" aria-labelledby="run-title">
+        <h2 id="run-title">搜尋執行</h2>
+        <div class="history-controls">
+          <label>歷史來源<select id="history-source" disabled></select></label>
+          <label>搜尋執行歷史<select id="history" disabled></select></label>
         </div>
-        <section
-          class="card results"
-          id="results"
-          aria-labelledby="result-title"
-          hidden
-        >
-          <div class="section-heading">
-            <h2 id="result-title">
-              搜尋結果 <span id="result-count" class="count"></span>
-            </h2>
-            <div id="downloads" class="downloads"></div>
-          </div>
-          <label class="result-filter"
-            >依來源篩選<select id="result-source"></select
-          ></label>
-          <div id="articles"></div>
-          <details id="follow-up" class="follow-up">
-            <summary id="follow-up-summary"></summary>
-            <ul id="follow-up-items"></ul>
-          </details>
-        </section>
+        <p id="history-message" class="hint" role="status"></p>
+        <p id="run-message" class="hint" role="status"></p>
+        <div id="run-detail" hidden>
+          <ul class="progress-list" id="progress" aria-label="來源進度"></ul>
+          <section
+            class="results"
+            id="results"
+            aria-labelledby="result-title"
+            hidden
+          >
+            <div class="section-heading">
+              <h3 id="result-title">
+                所選執行的結果 <span id="result-count" class="count"></span>
+              </h3>
+              <div id="downloads" class="downloads"></div>
+            </div>
+            <label class="result-filter"
+              >依來源篩選<select id="result-source"></select
+            ></label>
+            <div id="articles"></div>
+            <details id="follow-up" class="follow-up">
+              <summary id="follow-up-summary"></summary>
+              <ul id="follow-up-items"></ul>
+            </details>
+          </section>
+        </div>
       </section>
     </main>
   </body>

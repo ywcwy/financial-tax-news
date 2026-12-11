@@ -1,6 +1,10 @@
 const byId = (id) => document.getElementById(id);
 const form = byId("search-form");
 const historySelect = byId("history");
+const historySource = byId("history-source");
+const keywordList = byId("keywords");
+const selectAllSources = byId("select-all-sources");
+const clearSources = byId("clear-sources");
 const keywordFilter = byId("keyword-filter");
 const topicSelect = byId("topic");
 const resultSource = byId("result-source");
@@ -38,6 +42,8 @@ let runId;
 let runVersion = 0;
 let pollTimer;
 let articles = [];
+let historyRuns = [];
+const expandedSources = new Set();
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -132,9 +138,9 @@ function renderSources(draft) {
       input.dataset.kind = kind;
       input.disabled = !source.enabled;
       input.checked = source.enabled && selected.has(source.id);
-      label.append(
-        element("span", source.enabled ? "已啟用" : "已停用", "source-state"),
-      );
+      if (!source.enabled) {
+        label.append(element("span", "已停用", "source-state"));
+      }
       group.append(label);
     }
     byId("sources").append(group);
@@ -163,11 +169,12 @@ function renderKeywords() {
     });
     choices.push(label);
   }
-  byId("keywords").replaceChildren(
+  keywordList.replaceChildren(
     ...(choices.length
       ? choices
       : [element("p", "找不到符合的關鍵字。", "hint")]),
   );
+  keywordList.scrollTop = 0;
 }
 
 async function loadOptions() {
@@ -188,14 +195,25 @@ async function loadOptions() {
   for (const { id, name } of options.topics)
     topicSelect.add(new Option(name, id));
   renderKeywords();
-  updateKeywordVisibility();
+  updateSourceControls();
   byId("submit-search").disabled = false;
 }
 
-function updateKeywordVisibility() {
-  byId("keyword-section").hidden = !form.querySelector(
-    'input[data-kind="media"]:checked',
+function updateSourceControls() {
+  const enabled = [...form.querySelectorAll('input[name="source"]:enabled')];
+  selectAllSources.disabled = enabled.every((input) => input.checked);
+  clearSources.disabled = !enabled.some((input) => input.checked);
+  byId("keyword-section").hidden = !enabled.some(
+    (input) => input.dataset.kind === "media" && input.checked,
   );
+}
+
+function setSources(checked) {
+  for (const input of form.querySelectorAll('input[name="source"]:enabled')) {
+    input.checked = checked;
+  }
+  updateSourceControls();
+  saveDraft();
 }
 
 function renderStatus(node, state) {
@@ -203,29 +221,80 @@ function renderStatus(node, state) {
   node.textContent = statusLabels.get(state) ?? state;
 }
 
+function partialSourceDetails(run, source, status, index) {
+  const panel = element("div", undefined, "partial-reasons");
+  panel.id = "source-reason-" + index;
+  panel.hidden = !expandedSources.has(source.id);
+  const code =
+    source.stopReason ?? (run.sources.length === 1 ? run.stopReason : null);
+  panel.append(
+    element("p", stopLabels.get(code) ?? code ?? "這筆紀錄未保存停止原因。"),
+  );
+
+  status.type = "button";
+  status.id = "source-status-" + index;
+  status.setAttribute("aria-label", source.name + "：部分完成");
+  status.setAttribute("aria-controls", panel.id);
+  status.setAttribute("aria-expanded", String(!panel.hidden));
+  status.addEventListener("click", () => {
+    panel.hidden = !panel.hidden;
+    status.setAttribute("aria-expanded", String(!panel.hidden));
+    if (panel.hidden) expandedSources.delete(source.id);
+    else expandedSources.add(source.id);
+  });
+
+  const jump = element("button", "查看此來源的待補查項目");
+  jump.type = "button";
+  jump.dataset.followUpSource = source.id;
+  jump.hidden = true;
+  jump.addEventListener("click", () => {
+    const item = [...byId("follow-up-items").children].find(
+      (entry) => entry.dataset.sourceId === source.id,
+    );
+    if (item) {
+      byId("follow-up").open = true;
+      item.focus();
+    }
+  });
+  panel.append(jump);
+  return panel;
+}
+
 function displayRun(run) {
   byId("run-detail").hidden = false;
-  byId("run-window").textContent = run.window.start + " 至 " + run.window.end;
-  byId("run-start").textContent = run.startedAt
-    ? "開始時間 " + runDate.format(new Date(run.startedAt)) + "（台北）"
-    : "開始時間未知";
-  renderStatus(byId("run-status"), run.status);
-  byId("run-message").textContent = stopLabels.get(run.stopReason) ?? "";
-  const progress = run.sources.map((source) => {
+  const reason = stopLabels.get(run.stopReason) ?? run.stopReason;
+  byId("run-message").textContent = !run.sources.length
+    ? [statusLabels.get(run.status), reason].filter(Boolean).join(" · ")
+    : run.status === "failed"
+      ? (reason ?? "搜尋執行失敗。")
+      : "";
+
+  const list = byId("progress");
+  const focusedId = list.contains(document.activeElement)
+    ? document.activeElement.id
+    : "";
+  const progress = run.sources.map((source, index) => {
     const row = element("div", undefined, "progress-row");
-    const status = element("span", undefined, "status");
+    const partial = source.status === "partial";
+    const status = element(
+      partial ? "button" : "span",
+      undefined,
+      partial ? "status status-toggle" : "status",
+    );
     renderStatus(status, source.status);
     row.append(element("span", source.name), status);
     const entry = element("li");
     entry.append(row);
     const details = [
       source.lastPage ? "第 " + source.lastPage + " 頁" : "",
-      stopLabels.get(source.stopReason),
+      partial ? "" : stopLabels.get(source.stopReason),
     ].filter(Boolean);
     if (details.length) entry.append(element("p", details.join(" · "), "hint"));
+    if (partial) entry.append(partialSourceDetails(run, source, status, index));
     return entry;
   });
-  byId("progress").replaceChildren(...progress);
+  list.replaceChildren(...progress);
+  if (focusedId) byId(focusedId)?.focus({ preventScroll: true });
 }
 
 function drawArticles() {
@@ -292,25 +361,53 @@ function displayResults(run, results) {
   followUp.open = !!results.followUps.length;
   byId("follow-up-summary").textContent =
     "待補查項目 · " + results.followUps.length;
+  const followUpSources = new Set();
+  const singleSourceId =
+    run.sources.length === 1 ? run.sources[0].id : undefined;
   byId("follow-up-items").replaceChildren(
-    ...results.followUps.map(({ sourceId, detail, item }) => {
+    ...results.followUps.map(({ sourceId = singleSourceId, detail, item }) => {
       const source = sources.get(sourceId);
       const entry = element("li", [source, detail].filter(Boolean).join(" · "));
+      if (sourceId) {
+        followUpSources.add(sourceId);
+        entry.dataset.sourceId = sourceId;
+        entry.tabIndex = -1;
+      }
       if (item?.title) entry.append(" ", trustedLink(item.url, item.title));
       return entry;
     }),
   );
+  for (const button of byId("progress").querySelectorAll(
+    "[data-follow-up-source]",
+  )) {
+    button.hidden = !followUpSources.has(button.dataset.followUpSource);
+  }
   byId("results").hidden = false;
 }
 
-async function loadHistory() {
-  const runs = await request("/search-runs");
+function historySourceKey(source) {
+  return source.id === "legacy" ? source.url : source.id;
+}
+
+function visibleHistory() {
+  return historyRuns.filter(
+    (run) =>
+      !historySource.value ||
+      run.sources?.some(
+        (source) => historySourceKey(source) === historySource.value,
+      ),
+  );
+}
+
+function renderHistory() {
+  const runs = visibleHistory();
+  historySelect.disabled = !runs.length;
   historySelect.replaceChildren(
-    new Option(runs.length ? "選擇搜尋執行" : "尚無搜尋紀錄", ""),
+    new Option(runs.length ? "選擇搜尋執行" : "沒有符合的搜尋紀錄", ""),
     ...runs.map((run) => {
       const started = run.startedAt
         ? runDate.format(new Date(run.startedAt))
-        : "時間未知";
+        : "執行時間未知";
       const dates = run.window.start + " 至 " + run.window.end;
       return new Option(
         [started, dates, statusLabels.get(run.status) ?? run.status].join(
@@ -321,8 +418,30 @@ async function loadHistory() {
     }),
   );
   historySelect.value = runId ?? "";
+  return runs;
+}
+
+async function loadHistory() {
+  historyRuns = await request("/search-runs");
+  const sourceFilter = historySource.value;
+  const sources = new Map();
+  for (const run of historyRuns) {
+    for (const source of run.sources ?? []) {
+      const key = historySourceKey(source);
+      if (!sources.has(key)) sources.set(key, source.name);
+    }
+  }
+  const sortedSources = [...sources].sort((a, b) =>
+    a[1].localeCompare(b[1], "zh-Hant-TW"),
+  );
+  historySource.replaceChildren(
+    new Option("全部來源", ""),
+    ...sortedSources.map(([id, name]) => new Option(name, id)),
+  );
+  historySource.disabled = !sources.size;
+  historySource.value = sources.has(sourceFilter) ? sourceFilter : "";
   byId("history-message").textContent = "";
-  return runs[0]?.runId;
+  return renderHistory()[0]?.runId;
 }
 
 function showHistoryError(error) {
@@ -356,10 +475,19 @@ async function loadRun(id, version, refreshHistory = false) {
 
 function selectRun(id, navigation = "push") {
   clearTimeout(pollTimer);
+  expandedSources.clear();
   const version = ++runVersion;
   runId = id || undefined;
   if (navigation === "push" && location.search !== (id ? runLink(id) : "")) {
     history.pushState({}, "", id ? runLink(id) : location.pathname);
+  }
+  if (
+    id &&
+    historySource.value &&
+    !visibleHistory().some((run) => run.runId === id)
+  ) {
+    historySource.value = "";
+    renderHistory();
   }
   historySelect.value = id ?? "";
   byId("results").hidden = true;
@@ -371,13 +499,19 @@ function selectRun(id, navigation = "push") {
 }
 
 form.addEventListener("change", () => {
-  updateKeywordVisibility();
+  updateSourceControls();
   saveDraft();
 });
+selectAllSources.addEventListener("click", () => setSources(true));
+clearSources.addEventListener("click", () => setSources(false));
 topicSelect.addEventListener("change", renderKeywords);
 keywordFilter.addEventListener("input", renderKeywords);
 resultSource.addEventListener("change", drawArticles);
 historySelect.addEventListener("change", () => selectRun(historySelect.value));
+historySource.addEventListener("change", () => {
+  const runs = renderHistory();
+  if (!runs.some((run) => run.runId === runId)) selectRun(runs[0]?.runId);
+});
 window.addEventListener("popstate", () => {
   selectRun(
     new URLSearchParams(location.search).get("run") ||

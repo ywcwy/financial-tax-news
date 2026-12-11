@@ -26,7 +26,8 @@ ul {
   margin: 0;
 }
 h1,
-h2 {
+h2,
+#result-title {
   font-size: 1.25rem;
   letter-spacing: 0.025em;
 }
@@ -60,9 +61,16 @@ a {
 }
 .masthead .shell {
   display: flex;
-  align-items: baseline;
-  gap: 18px;
-  padding-block: 23px;
+  align-items: center;
+  gap: 14px;
+  padding-block: 14px;
+}
+.brand-photo {
+  display: block;
+  flex: 0 0 auto;
+  border: 2px solid #82a78d;
+  border-radius: 50%;
+  object-fit: cover;
 }
 .brand {
   font-size: 1.65rem;
@@ -87,9 +95,12 @@ a {
   padding: 22px;
 }
 .run-panel {
-  display: grid;
-  gap: 18px;
   min-width: 0;
+}
+.results {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
 }
 
 fieldset {
@@ -106,6 +117,12 @@ legend {
   color: var(--muted);
   font-size: 0.84rem;
   line-height: 1.5;
+}
+.date-timezone {
+  margin-inline-start: 4px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 500;
 }
 .dates,
 .keyword-controls {
@@ -135,6 +152,30 @@ input[type="checkbox"] {
   inline-size: 1rem;
   block-size: 1rem;
   flex: 0 0 auto;
+}
+.source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.source-actions button {
+  border: 1px solid #b8c8be;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--accent);
+  padding: 4px 9px;
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.source-actions button:hover:not(:disabled) {
+  background: #e8f1e9;
+}
+.source-actions button:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: default;
 }
 .source-group {
   margin-top: 10px;
@@ -168,8 +209,26 @@ input[type="checkbox"] {
   gap: 6px;
   max-height: 180px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   margin-top: 10px;
   padding: 4px;
+}
+.keyword-list::-webkit-scrollbar {
+  width: 12px;
+}
+.keyword-list::-webkit-scrollbar-track {
+  background: #eef2ee;
+  border-radius: 6px;
+}
+.keyword-list::-webkit-scrollbar-thumb {
+  background: #687e72;
+  border: 2px solid #eef2ee;
+  border-radius: 6px;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .keyword-list {
+    scrollbar-color: #687e72 #eef2ee;
+  }
 }
 .keyword-choice {
   display: flex;
@@ -214,29 +273,28 @@ input[type="checkbox"] {
   margin-bottom: 10px;
 }
 
-.section-heading,
-.run-summary {
+.section-heading {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
 }
-.history-label {
+.history-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 10px;
+  margin-top: 12px;
   color: var(--muted);
-  width: min(310px, 100%);
+}
+@media (max-width: 520px) {
+  .history-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 #history-message:not(:empty),
 #run-message:not(:empty) {
   margin-top: 14px;
-}
-.run-summary {
-  padding-block: 16px 12px;
-  margin-top: 16px;
-  border-top: 1px solid var(--line);
-}
-#run-window {
-  font-weight: 710;
 }
 .status {
   border-radius: 20px;
@@ -260,11 +318,55 @@ input[type="checkbox"] {
   background: #f8ebd7;
   color: #844713;
 }
+.status-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  cursor: pointer;
+}
+.status-toggle::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.status-toggle[aria-expanded="true"]::after {
+  transform: translateY(2px) rotate(225deg);
+}
+.status-toggle:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.partial-reasons {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #e7d5b5;
+  border-radius: 8px;
+  background: #fbf3e5;
+  color: #693b18;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.partial-reasons button {
+  border: 0;
+  padding: 4px 0 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
 .progress-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  align-items: start;
   gap: 8px;
   padding: 0;
+  margin-top: 16px;
   list-style: none;
 }
 .progress-list li {

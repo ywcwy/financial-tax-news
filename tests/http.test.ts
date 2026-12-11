@@ -636,7 +636,14 @@ test("serves the browser workspace and its configured sources and keywords", asy
     const base = await listen(server);
     const home = await fetch(base);
     assert.equal(home.status, 200);
-    assert.match(await home.text(), /財稅雷達/);
+    const html = await home.text();
+    assert.match(html, /<title>財稅情豹員<\/title>/);
+    assert.match(html, /src="\/tax-leopard\.png"/);
+    const photo = await fetch(`${base}/tax-leopard.png`);
+    assert.equal(photo.status, 200);
+    assert.equal(photo.headers.get("Content-Type"), "image/png");
+    const png = Buffer.from(await photo.arrayBuffer());
+    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
     const options = await fetch(`${base}/search-options`);
     assert.equal(options.status, 200);
     const {
@@ -741,6 +748,11 @@ test("submits one mixed run with only selected media keywords and links a busy c
     const path = accepted.headers.get("Location");
     assert.ok(path);
     const refreshed = await (await fetch(base + path)).json();
+    const [listed] = await (await fetch(`${base}/search-runs`)).json();
+    assert.deepEqual(
+      listed.sources.map(({ id }: { id: string }) => id),
+      ["official", "media"],
+    );
     assert.deepEqual(
       refreshed.sources.map(({ status }: { status: string }) => status),
       ["running", "pending"],
@@ -834,7 +846,11 @@ test("browses CLI history read-only, prefers SQLite and preserves ungrouped down
   db.close();
   writeFileSync(
     join(cli, "search-results.json"),
-    JSON.stringify({ ...saved, items: [] }),
+    JSON.stringify({
+      ...saved,
+      sources: [article.source, { ...mediaSource, id: "wrong-source" }],
+      items: [],
+    }),
   );
   writeFileSync(join(jsonOnly, "search-report.md"), "Unrelated report");
   const server = createSearchServer(join(directory, "data"), undefined, {
@@ -847,7 +863,16 @@ test("browses CLI history read-only, prefers SQLite and preserves ungrouped down
       (await list()).map(({ runId }: { runId: string }) => runId),
       [id],
     );
-    const exported = JSON.stringify({ ...saved, runId: legacyId });
+    const jsonSource = {
+      ...saved.sources[0],
+      id: "udn-news",
+      name: "聯合新聞網",
+    };
+    const exported = JSON.stringify({
+      ...saved,
+      runId: legacyId,
+      sources: [jsonSource],
+    });
     writeFileSync(join(jsonOnly, "search-results.json"), exported);
     const entries = await list();
     assert.deepEqual(
@@ -856,6 +881,12 @@ test("browses CLI history read-only, prefers SQLite and preserves ungrouped down
     );
     assert.equal(entries[0].startedAt, "2026-12-11T01:00:00Z");
     assert.equal(entries[1].startedAt, null);
+    assert.deepEqual(
+      entries.map((run: { sources: { id: string }[] }) =>
+        run.sources.map(({ id }) => id),
+      ),
+      [["ctee-news"], ["udn-news"]],
+    );
     const path = `${base}/search-runs/${id}`;
     const status = await (await fetch(path)).json();
     assert.equal(status.sources[0].id, "ctee-news");

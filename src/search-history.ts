@@ -166,23 +166,28 @@ function readJsonExport(path: string) {
   };
 }
 
-export function searchHistory(
-  outputDirectory: string,
-  service: {
-    listRuns(): RunSummary[];
-    getRun: ReturnType<typeof readSearchStore>["getRun"];
-    getArtifacts: ReturnType<typeof readSearchStore>["getArtifacts"];
-  },
-) {
+type HistoryStore = ReturnType<typeof readSearchStore>;
+
+function savedRuns(store: Pick<HistoryStore, "listRuns" | "getArtifacts">) {
+  return store.listRuns().map((run) => {
+    if (run.sources.length) return run;
+    const artifacts = store.getArtifacts(run.runId);
+    if (!artifacts) return run;
+    return {
+      ...run,
+      sources: exportSources(readExport(artifacts.json)),
+    };
+  });
+}
+
+export function searchHistory(outputDirectory: string, service: HistoryStore) {
   function listRuns() {
-    const runs = new Map(service.listRuns().map((run) => [run.runId, run]));
+    const runs = new Map(savedRuns(service).map((run) => [run.runId, run]));
     const jsonOnly = new Map<string, RunSummary>();
     for (const output of outputs(outputDirectory)) {
       if (output.database) {
         try {
-          for (const run of withArchive(output.database, (db) =>
-            db.listRuns(),
-          )) {
+          for (const run of withArchive(output.database, savedRuns)) {
             if (!runs.has(run.runId)) runs.set(run.runId, run);
           }
         } catch (error) {
