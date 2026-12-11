@@ -9,6 +9,83 @@ import { mediaSearchTopics } from "../src/media-search-settings.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
+test("reports all China Times keywords as pending when automated access requires authorization", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-chinatimes-cli-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const offlineFetch = `data:text/javascript,${encodeURIComponent(
+    'globalThis.fetch = () => { console.error("Unexpected network request"); process.exit(99); };',
+  )}`;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--disable-warning=ExperimentalWarning",
+      "--import",
+      offlineFetch,
+      cli,
+      "--profile",
+      "media",
+      "--source",
+      "chinatimes-news",
+      "--start",
+      "2026-12-02",
+      "--end",
+      "2026-12-08",
+      "--site-search-endpoint",
+      "https://search.example.test/lookup",
+    ],
+    { cwd: directory, encoding: "utf8", timeout: 15_000 },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 2, result.stderr);
+
+  const outputDirectory = join(directory, "output", "media", "chinatimes-news");
+  const output = JSON.parse(
+    readFileSync(join(outputDirectory, "search-results.json"), "utf8"),
+  );
+  assert.equal(output.status, "partial");
+  assert.equal(output.window.timeZone, "Asia/Taipei");
+  assert.equal(output.sources.length, 1);
+  assert.equal(output.sources[0].id, "chinatimes-news");
+  assert.deepEqual(output.sources[0].publisher, {
+    kind: "media",
+    name: "中國時報",
+  });
+  assert.deepEqual(output.items, []);
+  assert.deepEqual(output.completedKeywords, []);
+  assert.equal(output.keywordSearches.length, 57);
+  assert.equal(
+    new Set(
+      output.keywordSearches.map((row: { keyword: string }) => row.keyword),
+    ).size,
+    57,
+  );
+  assert.ok(
+    output.keywordSearches.every(
+      (row: { collectionMethod: string; query: string }) =>
+        row.collectionMethod === "not_run" && row.query === "",
+    ),
+  );
+  assert.deepEqual(
+    output.keywordSearches.find(
+      (row: { keyword: string }) => row.keyword === "信託",
+    ).topicIds,
+    ["inheritance-gift-tax", "high-asset-finance"],
+  );
+  assert.match(output.followUps[0].detail, /57 個關鍵字.*書面授權/);
+
+  const markdown = readFileSync(
+    join(outputDirectory, "search-report.md"),
+    "utf8",
+  );
+  assert.match(markdown, /發布者：中國時報/);
+  assert.match(markdown, /部分完成/);
+  assert.match(markdown, /57 個關鍵字.*書面授權/);
+  assert.match(
+    markdown,
+    /\| 信託 \| inheritance-gift-tax、high-asset-finance \| not_run \|/,
+  );
+});
+
 test("searches all nine sources by default and accepts one or more explicit sources via CLI", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-cli-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

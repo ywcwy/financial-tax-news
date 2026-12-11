@@ -3,6 +3,7 @@ import { createMoneyUdnSource } from "./tools/media-search/money-udn.ts";
 import { createCteeSource } from "./tools/media-search/ctee.ts";
 import { createBusinessTodaySource } from "./tools/media-search/businesstoday.ts";
 import { createBusinessWeeklySource } from "./tools/media-search/business-weekly.ts";
+import { createChinaTimesSource } from "./tools/media-search/chinatimes.ts";
 import type { SiteSearchTool } from "./tools/site-search.ts";
 
 export function createMediaSources(
@@ -21,6 +22,7 @@ export function createMediaSources(
       fallbackKeywords: fallbackKeywords.businessToday,
     }),
     createBusinessWeeklySource({ siteSearch }),
+    createChinaTimesSource(),
   ];
 }
 
@@ -37,4 +39,4 @@ export const mediaSearchProfiles = [
 export const defaultMediaSearchProfile = mediaSearchProfiles[0];
 export const defaultMediaSourceIds = defaultMediaSearchProfile.sources
   .map(({ id }) => id)
-  .filter((id) => id !== "ctee-news");
+  .filter((id) => id !== "ctee-news" && id !== "chinatimes-news");
