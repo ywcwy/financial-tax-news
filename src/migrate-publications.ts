@@ -14,28 +14,14 @@ import {
   withArchive,
 } from "./search-history.ts";
 import { openSearchStore, type RunSummary } from "./storage.ts";
-import { MOF_URL } from "./tools/paginated-listing/mof.ts";
-import { LAW_URL } from "./tools/paginated-listing/law.ts";
+import { formerSourceIds, publicationSourceId } from "./publication-sources.ts";
+import { isDate } from "./search.ts";
 
 type SavedExport = {
   run: Pick<RunSummary, "runId" | "sources" | "startedAt">;
   artifacts: { json: string };
   sourceUrl?: string | null;
 };
-
-const formerSourceIds = new Set(["legacy", "news", "law"]);
-const officialSources = new Map([
-  [MOF_URL, { previousId: "news", currentId: "mof-news" }],
-  [LAW_URL, { previousId: "law", currentId: "mof-law" }],
-]);
-
-function currentSource(source: { id?: string; url?: string } | undefined) {
-  const id = source?.id;
-  const known = source?.url ? officialSources.get(source.url) : undefined;
-  if (known && (!id || id === "legacy" || id === known.previousId))
-    return known.currentId;
-  if (typeof id === "string" && id && !formerSourceIds.has(id)) return id;
-}
 
 function observations({ run, artifacts, sourceUrl }: SavedExport) {
   const result = readExport(artifacts.json);
@@ -45,20 +31,30 @@ function observations({ run, artifacts, sourceUrl }: SavedExport) {
   if (!Array.isArray(savedItems)) throw new Error("搜尋結果格式無效");
 
   const sources = [...run.sources, ...(result.sources ?? [])];
-  const byId = new Map<string, string>();
+  const byId = new Map<string, Set<string>>();
   for (const source of sources) {
-    const current = currentSource(source);
-    if (current) byId.set(source.id, current);
+    const current = publicationSourceId(source);
+    if (!current) continue;
+    const candidates = byId.get(source.id) ?? new Set<string>();
+    candidates.add(current);
+    byId.set(source.id, candidates);
   }
-  const ids = new Set(byId.values());
+  const ids = new Set(
+    [...byId.values()].flatMap((candidates) => [...candidates]),
+  );
+  const runSourceIds = new Set(
+    [
+      publicationSourceId(result.source ?? undefined),
+      publicationSourceId({ url: sourceUrl ?? undefined }),
+    ].filter((id) => id !== undefined),
+  );
   const single =
     ids.size === 1 && sources.every(({ id }) => byId.has(id))
       ? ids.values().next().value
       : undefined;
   const fromRun =
-    sources.length === 0
-      ? (currentSource(result.source ?? undefined) ??
-        currentSource({ url: sourceUrl ?? undefined }))
+    sources.length === 0 && runSourceIds.size === 1
+      ? runSourceIds.values().next().value
       : single;
 
   const items: PublicationObservations["items"] = [];
@@ -66,8 +62,10 @@ function observations({ run, artifacts, sourceUrl }: SavedExport) {
     if (
       !item ||
       typeof item.title !== "string" ||
+      !item.title.trim() ||
       typeof item.url !== "string" ||
       typeof item.publicationDate !== "string" ||
+      !isDate(item.publicationDate) ||
       !publicationKey(item.url) ||
       (item.keywordMatches !== undefined &&
         (!Array.isArray(item.keywordMatches) ||
@@ -76,9 +74,21 @@ function observations({ run, artifacts, sourceUrl }: SavedExport) {
           )))
     )
       continue;
+    const rawId = item.source?.id;
+    const explicit = publicationSourceId(item.source);
+    const candidates = rawId ? byId.get(rawId) : undefined;
+    if (
+      candidates &&
+      (candidates.size > 1 || (explicit && !candidates.has(explicit)))
+    )
+      continue;
+    if (explicit && sources.length && !ids.has(explicit)) continue;
+    if (rawId && formerSourceIds.has(rawId) && item.source?.url && !explicit)
+      continue;
     const sourceId =
-      currentSource(item.source) ??
-      (item.source?.id ? byId.get(item.source.id) : fromRun);
+      explicit ??
+      candidates?.values().next().value ??
+      (!rawId || rawId === "legacy" ? fromRun : undefined);
     if (sourceId) items.push({ ...item, sourceId });
   }
   return {
@@ -114,18 +124,26 @@ async function migrate(
 
     const store = openSearchStore(destination);
     try {
-      const saved = new Map<string, SavedExport>();
+      const runs = new Map<string, ReturnType<typeof observations>>();
       const issues: string[] = [];
       const onError = (where: string, error: unknown) =>
         issues.push(`${where}: ${String(error)}`);
+      function addExport(saved: SavedExport) {
+        if (runs.has(saved.run.runId)) return;
+        try {
+          runs.set(saved.run.runId, observations(saved));
+        } catch (error) {
+          onError(saved.run.runId, error);
+        }
+      }
       function addStore(
         reader: Pick<typeof store, "listRuns" | "getRun" | "getArtifacts">,
       ) {
         for (const run of reader.listRuns()) {
-          if (saved.has(run.runId)) continue;
+          if (runs.has(run.runId)) continue;
           const artifacts = reader.getArtifacts(run.runId);
           if (artifacts)
-            saved.set(run.runId, {
+            addExport({
               run,
               artifacts,
               sourceUrl: run.sources.length
@@ -149,32 +167,23 @@ async function migrate(
         try {
           const standalone = readJsonExport(path);
           if (!standalone) issues.push(`無法辨識搜尋輸出 ${path}`);
-          else if (!saved.has(standalone.run.runId))
-            saved.set(standalone.run.runId, standalone);
+          else addExport(standalone);
         } catch (error) {
           onError(path, error);
         }
       }
 
-      const runs: ReturnType<typeof observations>[] = [];
-      for (const entry of saved.values()) {
-        try {
-          runs.push(observations(entry));
-        } catch (error) {
-          onError(entry.run.runId, error);
-        }
-      }
-
       const summary = {
-        runs: runs.length,
+        runs: runs.size,
         publicationsAdded: 0,
         hitsAdded: 0,
         matchedExisting: 0,
         unresolved: 0,
         issues,
       };
-      const writes = store.importPublications(runs);
-      for (const [index, run] of runs.entries()) {
+      const orderedRuns = [...runs.values()];
+      const writes = store.importPublications(orderedRuns);
+      for (const [index, run] of orderedRuns.entries()) {
         const write = writes[index];
         const unresolved = run.unresolved + write.unresolved;
         summary.publicationsAdded += write.publicationsAdded;

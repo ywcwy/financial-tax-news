@@ -113,11 +113,11 @@ curl -i http://127.0.0.1:3000/search-runs \
 | `GET /search-runs`                            | 依開始時間排序的搜尋歷史                                     |
 | `GET /healthz`                                 | 服務健康檢查                                                |
 | `GET /search-runs/<runId>`                     | 整體狀態，以及 `sources` 內各來源的狀態、停止原因和最後頁次 |
-| `GET /search-runs/<runId>/results`            | 依來源與原文網址合併的結果和待補查項目                       |
+| `GET /search-runs/<runId>/results`            | 依搜尋來源與發布內容合併的結果和待補查項目                   |
 | `GET /search-runs/<runId>/search-report.md`    | 下載搜尋報告                                                |
 | `GET /search-runs/<runId>/search-results.json` | 下載可交給 dot 的搜尋結果                                   |
 
-搜尋完成（`complete`）或部分完成（`partial`）時，可下載兩份輸出。等待輸出期間，下載回傳 `409`。服務目前同時執行一筆搜尋，忙碌時的新建請求回傳 `409`，並提供 `activeRunId` 和 `Location`。服務重啟時，會依當次選定來源和已儲存的結果重建輸出。中斷或尚未開始的來源會列入待補查。
+搜尋完成（`complete`）或部分完成（`partial`）時，可下載兩份輸出。等待輸出期間，下載回傳 `409`。服務目前同時執行一筆搜尋，忙碌時的新建請求回傳 `409`，並提供 `activeRunId` 和 `Location`。服務啟動時，會復原中斷的服務搜尋及執行租約已到期的 CLI 搜尋，依當次選定來源和已儲存的結果重建輸出。中斷或尚未開始的來源會列入待補查。
 
 JSON 的 `items` 包含各來源的搜尋結果，每筆保有發布者 `publisher`、來源和日期依據。`keywordSearches` 記錄媒體關鍵字的查詢過程。`announcements` 保留官方結果的相容格式。這些欄位固定輸出陣列，沒有對應資料時為空陣列。`source` 在單一來源時提供來源摘要，多來源時為 `null`。
 

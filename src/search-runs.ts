@@ -11,7 +11,8 @@ import {
   type ToolOutcome,
 } from "./tools/search-tool.ts";
 import type { SearchWindow } from "./search.ts";
-import { openSearchStore } from "./storage.ts";
+import { cliLeaseRenewalInterval, openSearchStore } from "./storage.ts";
+import { publicationSourceId } from "./publication-sources.ts";
 
 function interruptedSearch(
   evidence: SearchEvidence[],
@@ -83,7 +84,10 @@ export function openSearchRuns(
         json: JSON.stringify(results, null, 2) + "\n",
       },
       results.sources,
-      results.items.map((item) => ({ ...item, sourceId: item.source.id })),
+      results.items.map((item) => ({
+        ...item,
+        sourceId: publicationSourceId(item.source) ?? "",
+      })),
       exportDirectory,
     );
     return results;
@@ -242,7 +246,22 @@ export function openSearchRuns(
         }
       }
 
-      return { runId, completion: execute() };
+      const heartbeat =
+        origin === "cli"
+          ? setInterval(() => {
+              try {
+                store.renewCliLease(runId);
+              } catch (error) {
+                logProgress?.(
+                  `[搜尋 ${runId}] 無法更新執行租約。${String(error)}`,
+                );
+              }
+            }, cliLeaseRenewalInterval).unref()
+          : undefined;
+      return {
+        runId,
+        completion: execute().finally(() => clearInterval(heartbeat)),
+      };
     },
     listRuns: store.listRuns,
     getRun: store.getRun,

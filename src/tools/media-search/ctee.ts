@@ -13,6 +13,10 @@ import {
 import { readRobots, robotsAllows } from "../robots.ts";
 import type { SearchEvidence, SourceDefinition } from "../search-tool.ts";
 import type { SiteSearchTool } from "../site-search.ts";
+import {
+  cteeArticleId as articleIdentity,
+  cteeOrigin as origin,
+} from "./article-identities.ts";
 import { verifySiteSearchArticles } from "./article-fallback.ts";
 import {
   mediaErrorMessage,
@@ -20,7 +24,6 @@ import {
   readMediaPage,
 } from "./media-request.ts";
 
-const origin = "https://www.ctee.com.tw";
 const articleScope = new URL("/news/", origin);
 const searchRoot = new URL("/search/", origin);
 const robotsUrl = new URL("/robots.txt", origin).href;
@@ -44,11 +47,6 @@ type Keyword = ReturnType<typeof uniqueMediaKeywords>[number];
 type KeywordSearch = NonNullable<
   Extract<SearchEvidence, { search?: unknown }>["search"]
 >;
-
-function articleIdentity(url: URL): string | null {
-  if (url.origin !== origin || url.username || url.password) return null;
-  return /^\/news\/(\d{14}-\d+)\/?$/.exec(url.pathname)?.[1] ?? null;
-}
 
 function publicationDate(raw: string): string | null {
   const [date] = raw.split(/[ T]/, 1);

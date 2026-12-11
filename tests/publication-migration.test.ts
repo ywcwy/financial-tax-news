@@ -64,6 +64,20 @@ function legacyStore(
   }
 }
 
+function runMigration(data: string, output: string, ...args: string[]) {
+  const result = spawnSync(
+    process.execPath,
+    ["--disable-warning=ExperimentalWarning", migration, ...args],
+    {
+      env: { ...process.env, DATA_DIR: data, OUTPUT_DIR: output },
+      encoding: "utf8",
+      timeout: 10_000,
+    },
+  );
+  assert.ifError(result.error);
+  return result;
+}
+
 test("migration previews and backfills saved outputs without rewriting them; repeating is safe", (t) => {
   const root = mkdtempSync(join(tmpdir(), "tax-radar-publication-migration-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -90,8 +104,10 @@ test("migration previews and backfills saved outputs without rewriting them; rep
     runId: oldId,
     window,
     status: "complete",
-    source,
-    announcements: [announcement("舊標題"), announcement("另一篇", "second")],
+    announcements: [
+      { ...announcement("舊標題"), source: { id: "legacy" } },
+      announcement("另一篇", "second"),
+    ],
   });
   legacyStore(destination, recentId, "2026-12-08 12:00:00", latest);
   legacyStore(archivedDb, oldId, "2026-12-07 12:00:00", older);
@@ -122,16 +138,7 @@ test("migration previews and backfills saved outputs without rewriting them; rep
   );
 
   function run(...args: string[]) {
-    const result = spawnSync(
-      process.execPath,
-      ["--disable-warning=ExperimentalWarning", migration, ...args],
-      {
-        env: { ...process.env, DATA_DIR: data, OUTPUT_DIR: output },
-        encoding: "utf8",
-        timeout: 10_000,
-      },
-    );
-    assert.ifError(result.error);
+    const result = runMigration(data, output, ...args);
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   }
@@ -172,6 +179,98 @@ test("migration previews and backfills saved outputs without rewriting them; rep
         .prepare("SELECT results FROM search_artifacts WHERE run_id = ?")
         .get(recentId)?.results,
       latest,
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test("migration reports damaged data, uses valid fallbacks and can retry a failed write", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "tax-radar-retry-migration-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const data = join(root, "data");
+  const output = join(root, "output");
+  const broken = join(output, "bad");
+  const archive = join(output, "archive");
+  const empty = join(output, "empty");
+  for (const folder of [data, broken, archive, empty])
+    mkdirSync(folder, { recursive: true });
+
+  const database = join(data, "search.sqlite");
+  const initial = runMigration(data, output, "--apply");
+  assert.equal(initial.status, 0, initial.stderr);
+  writeFileSync(join(broken, "search.sqlite"), "invalid SQLite");
+  legacyStore(
+    join(archive, "search.sqlite"),
+    oldId,
+    "2026-12-07 12:00:00",
+    "invalid JSON",
+  );
+  writeFileSync(
+    join(archive, "search-results.json"),
+    JSON.stringify({
+      runId: oldId,
+      window,
+      status: "complete",
+      source,
+      announcements: [
+        announcement("可用的 JSON"),
+        {
+          ...announcement("日期無效", "second"),
+          publicationDate: "2026-12-99",
+        },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(empty, "search-results.json"),
+    JSON.stringify({
+      runId: jsonId,
+      window,
+      status: "complete",
+      items: [],
+    }),
+  );
+
+  const preview = runMigration(data, output);
+  assert.equal(preview.status, 0, preview.stderr);
+  const summary = JSON.parse(preview.stdout);
+  assert.equal(summary.runs, 2);
+  assert.equal(summary.publicationsAdded, 1);
+  assert.equal(summary.unresolved, 1);
+  assert.equal(summary.issues.length, 3);
+  assert.ok(
+    summary.issues.some((issue: string) =>
+      issue.includes(join(broken, "search.sqlite")),
+    ),
+  );
+  assert.ok(summary.issues.some((issue: string) => issue.startsWith(oldId)));
+
+  const db = new DatabaseSync(database);
+  try {
+    db.exec(`
+      CREATE TRIGGER fail_migration BEFORE INSERT ON publication_hits
+      BEGIN SELECT RAISE(ABORT, 'offline migration failure'); END;
+    `);
+    const failed = runMigration(data, output, "--apply");
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /offline migration failure/);
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM publications").get()?.n,
+      0,
+    );
+    db.exec("DROP TRIGGER fail_migration");
+
+    const retried = runMigration(data, output, "--apply");
+    assert.equal(retried.status, 0, retried.stderr);
+    assert.deepEqual(JSON.parse(retried.stdout), summary);
+    assert.equal(
+      db.prepare("SELECT title FROM publications").get()?.title,
+      "可用的 JSON",
+    );
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM publication_hits").get()?.n,
+      1,
     );
   } finally {
     db.close();

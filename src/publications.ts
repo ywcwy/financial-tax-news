@@ -1,5 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { SearchItem } from "./search.ts";
+import {
+  businessTodayArticleId,
+  businessWeeklyArchiveId,
+  businessWeeklyOrigin,
+  cteeArticleId,
+} from "./tools/media-search/article-identities.ts";
 
 export type PublicationItem = Pick<
   SearchItem,
@@ -42,19 +48,18 @@ export function publicationKey(href: string): string | undefined {
       value
     )
       return `mof:${value}`;
-    if (
-      url.hostname === "www.businessweekly.com.tw" &&
-      url.pathname.toLowerCase() === "/archive/article" &&
-      name.toLowerCase() === "strid" &&
-      /^\d+$/.test(value)
-    )
-      return `business-weekly:${value}`;
+    const archiveId =
+      url.origin === businessWeeklyOrigin
+        ? businessWeeklyArchiveId(url)
+        : undefined;
+    if (archiveId && /^\d+$/.test(archiveId))
+      return `business-weekly:${archiveId}`;
   }
-  if (!url.search && url.hostname === "www.businesstoday.com.tw") {
-    const id = /^\/article\/category\/\d+\/post\/(\d+)\/?$/.exec(
-      url.pathname,
-    )?.[1];
-    if (id) return `business-today:${id}`;
+  if (!url.search) {
+    const todayId = businessTodayArticleId(url);
+    if (todayId) return `business-today:${todayId}`;
+    const cteeId = cteeArticleId(url);
+    if (cteeId) return `ctee:${cteeId}`;
   }
   return url.href;
 }
@@ -89,7 +94,7 @@ export function preparePublicationWriter(db: DatabaseSync) {
     let unresolved = 0;
     for (const item of items) {
       const key = publicationKey(item.url);
-      if (!key || !item.sourceId || item.sourceId === "legacy") {
+      if (!key || !item.sourceId) {
         unresolved++;
         continue;
       }

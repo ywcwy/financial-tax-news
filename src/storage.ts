@@ -26,6 +26,11 @@ type SourceProgress = RunSource & {
   lastPage: number | null;
 };
 
+// CLI and HTTP may run on different hosts. An expiring lease lets either
+// share the database without depending on the other process's PID namespace.
+const cliLeaseDuration = 60_000;
+export const cliLeaseRenewalInterval = 15_000;
+
 export function openSearchStore(path: string) {
   const db = new DatabaseSync(path);
   try {
@@ -42,7 +47,8 @@ export function openSearchStore(path: string) {
         started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         status TEXT NOT NULL DEFAULT 'running',
         stop_reason TEXT,
-        origin TEXT NOT NULL DEFAULT 'service'
+        origin TEXT NOT NULL DEFAULT 'service',
+        cli_lease_until INTEGER
       );
       CREATE TABLE IF NOT EXISTS search_pages (
         run_id TEXT NOT NULL REFERENCES search_runs(id),
@@ -124,6 +130,9 @@ export function openSearchStore(path: string) {
         "ALTER TABLE search_runs ADD COLUMN origin TEXT NOT NULL DEFAULT 'service'",
       );
     }
+    if (!runColumns.some(({ name }) => name === "cli_lease_until")) {
+      db.exec("ALTER TABLE search_runs ADD COLUMN cli_lease_until INTEGER");
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.close();
@@ -154,7 +163,7 @@ export function openSearchStore(path: string) {
       const id = randomUUID();
       transaction(() => {
         db.prepare(
-          "INSERT INTO search_runs (id, source_url, start_date, end_date, time_zone, started_at, origin) VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'), ?)",
+          "INSERT INTO search_runs (id, source_url, start_date, end_date, time_zone, started_at, origin, cli_lease_until) VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'), ?, ?)",
         ).run(
           id,
           sources[0].url,
@@ -162,6 +171,7 @@ export function openSearchStore(path: string) {
           window.end,
           window.timeZone,
           origin,
+          origin === "cli" ? Date.now() + cliLeaseDuration : null,
         );
         const addSource = db.prepare(`
           INSERT INTO search_run_sources (run_id, source_id, position, name, section, url, publisher)
@@ -187,12 +197,17 @@ export function openSearchStore(path: string) {
       status: SourceProgress["status"],
       stopReason: SourceProgress["stopReason"] = null,
     ) {
-      db.prepare(
-        `
+      const progress = db
+        .prepare(
+          `
         UPDATE search_run_sources SET status = ?, stop_reason = ?
         WHERE run_id = ? AND source_id = ?
+          AND EXISTS (SELECT 1 FROM search_runs WHERE id = run_id AND status = 'running')
       `,
-      ).run(status, stopReason, id, sourceId);
+        )
+        .run(status, stopReason, id, sourceId);
+      if (!progress.changes)
+        throw new Error(`搜尋執行 ${id} 已停止，無法更新來源狀態。`);
     },
     recordEvidence(
       id: string,
@@ -200,12 +215,16 @@ export function openSearchStore(path: string) {
       sequence: number,
       evidence: SearchEvidence,
     ) {
-      db.prepare("INSERT INTO search_source_evidence VALUES (?, ?, ?, ?)").run(
-        id,
-        sourceId,
-        sequence,
-        JSON.stringify(evidence),
-      );
+      const checkpoint = db
+        .prepare(
+          `
+        INSERT INTO search_source_evidence
+        SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM search_runs WHERE id = ? AND status = 'running')
+      `,
+        )
+        .run(id, sourceId, sequence, JSON.stringify(evidence), id);
+      if (!checkpoint.changes)
+        throw new Error(`搜尋執行 ${id} 已停止，無法寫入查詢紀錄。`);
     },
     readEvidence(id: string, sourceId?: string): SearchEvidence[] {
       const records =
@@ -230,10 +249,18 @@ export function openSearchStore(path: string) {
     runningRuns() {
       return db
         .prepare(
-          "SELECT id FROM search_runs WHERE status = 'running' AND origin = 'service'",
+          `SELECT id FROM search_runs WHERE status = 'running'
+           AND (origin = 'service' OR COALESCE(cli_lease_until, 0) <= ?)`,
         )
-        .all()
+        .all(Date.now())
         .flatMap((row) => reader.getRun(String(row.id)) ?? []);
+    },
+    renewCliLease(id: string) {
+      const now = Date.now();
+      db.prepare(
+        `UPDATE search_runs SET cli_lease_until = ?
+                  WHERE id = ? AND status = 'running' AND cli_lease_until > ?`,
+      ).run(now + cliLeaseDuration, id, now);
     },
     finalize(
       id: string,
