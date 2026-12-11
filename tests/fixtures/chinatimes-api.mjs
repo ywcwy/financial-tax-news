@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import timers from "node:timers/promises";
 
 timers.setTimeout = async () => {};
@@ -71,6 +71,16 @@ globalThis.fetch = async (input, init) => {
 
   if (mode === "empty" || mode === "unknown-history" || mode === "future")
     return result([]);
+  if (mode === "live-sample") {
+    if (query.q !== "信託") return result([]);
+    const captured = JSON.parse(
+      readFileSync(
+        new URL("./chinatimes-api-live-search.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    return result(captured.results);
+  }
   if (query.q === "租稅協定" && mode === "complete") return result([boundary]);
   if (query.q === "遺產稅" && mode === "complete") {
     return result([

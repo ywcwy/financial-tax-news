@@ -12,7 +12,12 @@ const fixture = fileURLToPath(
   new URL("./fixtures/chinatimes-api.mjs", import.meta.url),
 );
 
-function run(t: TestContext, mode: string, status: number) {
+function run(
+  t: TestContext,
+  mode: string,
+  status: number,
+  { start, end } = { start: "2026-12-02", end: "2026-12-08" },
+) {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-chinatimes-cli-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const result = spawnSync(
@@ -27,9 +32,9 @@ function run(t: TestContext, mode: string, status: number) {
       "--source",
       "chinatimes-news",
       "--start",
-      mode === "future" ? "2026-12-12" : "2026-12-02",
+      start,
       "--end",
-      mode === "future" ? "2026-12-13" : "2026-12-08",
+      end,
     ],
     {
       cwd: directory,
@@ -127,13 +132,33 @@ test("keeps an exact repeated API page pending and retains its verified article"
 });
 
 test("reports future Taipei dates as outside API coverage", (t) => {
-  const { output } = run(t, "future", 2);
+  const { output } = run(t, "future", 2, {
+    start: "2026-12-12",
+    end: "2026-12-13",
+  });
   assert.equal(output.completedKeywords.length, 0);
   assert.ok(
     output.followUps.some(({ detail }) =>
       /2026-12-12 至 2026-12-13 尚未到來/.test(detail),
     ),
   );
+});
+
+test("keeps a captured API article pending without publisher and publication evidence", (t) => {
+  const { output } = run(t, "live-sample", 2, {
+    start: "2026-12-04",
+    end: "2026-12-10",
+  });
+  assert.deepEqual(output.items, []);
+  assert.equal(output.completedKeywords.length, 56);
+  assert.equal(output.followUps.length, 1);
+  const [pending] = output.followUps;
+  assert.match(pending!.detail, /缺少中國時報發布者證據.*無法確認刊登日期/);
+  assert.equal(
+    pending!.item?.url,
+    "https://www.chinatimes.com/realtimenews/20261210003615-260410",
+  );
+  assert.equal(pending!.item?.publicationDateText, "2026-12-10T07:50:11Z");
 });
 
 test("retains confirmed results when API history and pagination leave coverage pending", (t) => {

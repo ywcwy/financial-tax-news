@@ -1,0 +1,18 @@
+{
+  "size": 1,
+  "offset": 0,
+  "total": 10,
+  "total_is_lower_bound": false,
+  "results": [
+    {
+      "url": "https://www.chinatimes.com/realtimenews/20261210003615-260410",
+      "title": "《櫃買市場》東方匯理首檔台灣ETF 00993B 12月15日上市",
+      "host": "www.chinatimes.com",
+      "published_at": "2026-12-10T07:50:11Z",
+      "crawled_at": "2026-12-10T08:09:14Z",
+      "sitename": "中時新聞網",
+      "author": "張漢綺",
+      "categories": null
+    }
+  ]
+}
