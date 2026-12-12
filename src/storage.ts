@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import {
   preparePublicationWriter,
+  type PublicationHit,
   type PublicationItem,
   type PublicationObservations,
 } from "./publications.ts";
@@ -315,6 +316,27 @@ export function openSearchStore(path: string) {
     },
     importPublications(runs: PublicationObservations[]) {
       return transaction(() => runs.map(writePublications));
+    },
+    getPublicationHits(runId: string): PublicationHit[] {
+      return db
+        .prepare(
+          `
+          SELECT hit.source_id, hit.article_key, p.title, p.url, p.publication_date, hit.keywords
+          FROM publication_hits AS hit
+          JOIN publications AS p USING (source_id, article_key)
+          WHERE hit.run_id = ?
+          ORDER BY hit.rowid
+        `,
+        )
+        .all(runId)
+        .map((row) => ({
+          sourceId: String(row.source_id),
+          articleKey: String(row.article_key),
+          title: String(row.title),
+          url: String(row.url),
+          publicationDate: String(row.publication_date),
+          keywords: JSON.parse(String(row.keywords)) as string[],
+        }));
     },
     ...reader,
     close() {

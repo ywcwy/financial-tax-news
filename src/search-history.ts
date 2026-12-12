@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { publicationKey } from "./publications.ts";
+import { publicationSourceId } from "./publication-sources.ts";
+import { publicationKey, type PublicationHit } from "./publications.ts";
 import type { FollowUp, SearchItem, SearchWindow } from "./search.ts";
 import { readSearchStore, type RunSummary } from "./storage.ts";
 import type { RunSource } from "./tools/search-tool.ts";
@@ -61,8 +62,12 @@ function exportSources(data: ExportResults | undefined): StoredSource[] {
   ];
 }
 
-export function resultView(json: string) {
-  const data = readExport(json);
+export function resultView(
+  json: string | undefined,
+  hits: PublicationHit[],
+  runSources: RunSummary["sources"],
+) {
+  const data = json === undefined ? undefined : readExport(json);
   const sources = exportSources(data);
   const bySource = new Map(sources.map((source) => [source.id, source]));
   const articles = new Map<
@@ -101,8 +106,49 @@ export function resultView(json: string) {
       });
     }
   }
+  const snapshotItems = [...articles.values()];
+  const hitSources = new Map(
+    [...sources, ...runSources].map((source) => [
+      publicationSourceId(source),
+      source,
+    ]),
+  );
+  const singleSource = runSources.length === 1 ? runSources[0] : undefined;
+  const snapshotsByPublication = new Map(
+    snapshotItems.map((item) => [
+      JSON.stringify([
+        publicationSourceId(item.source) ??
+          (!item.source || item.source.id === "legacy"
+            ? publicationSourceId(singleSource)
+            : undefined),
+        publicationKey(item.url),
+      ]),
+      item,
+    ]),
+  );
   return {
-    items: [...articles.values()],
+    items: hits.length
+      ? hits.map(
+          ({ sourceId, articleKey, title, url, publicationDate, keywords }) => {
+            const snapshot = snapshotsByPublication.get(
+              JSON.stringify([sourceId, articleKey]),
+            );
+            return {
+              title,
+              url,
+              publicationDate,
+              keywords,
+              source: snapshot?.source ?? hitSources.get(sourceId),
+              publisher:
+                snapshot?.publisher ?? bySource.get(sourceId)?.publisher,
+              dateBasis:
+                snapshot?.publicationDate === publicationDate
+                  ? snapshot.dateBasis
+                  : undefined,
+            };
+          },
+        )
+      : snapshotItems,
     followUps: (data?.followUps ?? []).map(
       ({ announcement, item = announcement, ...followUp }) => ({
         ...followUp,

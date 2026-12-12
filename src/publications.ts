@@ -18,6 +18,15 @@ export type PublicationObservations = {
   items: PublicationItem[];
 };
 
+export type PublicationHit = {
+  sourceId: string;
+  articleKey: string;
+  title: string;
+  url: string;
+  publicationDate: string;
+  keywords: string[];
+};
+
 export function publicationKey(href: string): string | undefined {
   const url = URL.parse(href);
   if (

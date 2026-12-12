@@ -266,6 +266,7 @@ export function openSearchRuns(
     listRuns: store.listRuns,
     getRun: store.getRun,
     getArtifacts: store.getArtifacts,
+    getPublicationHits: store.getPublicationHits,
     close: store.close,
   };
 }
