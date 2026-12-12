@@ -15,6 +15,10 @@ import { readRobots, robotsAllows } from "../robots.ts";
 import type { SearchTool, SourceDefinition } from "../search-tool.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import {
+  businessWeeklyArchiveId,
+  businessWeeklyOrigin as origin,
+} from "./article-identities.ts";
+import {
   hasStationOutage,
   verifySiteSearchArticles,
 } from "./article-fallback.ts";
@@ -24,7 +28,6 @@ import {
   readMediaPage,
 } from "./media-request.ts";
 
-const origin = "https://www.businessweekly.com.tw";
 const stationUrl = new URL("/Search", origin);
 const endpoint = new URL("/Search/GetSolrSearchData", origin);
 const userAgent = "financial-tax-news/1.0";
@@ -78,12 +81,8 @@ function urlFrom(href: string | undefined): URL | null {
 }
 
 function articleIdentity(url: URL): string {
-  if (url.pathname.toLowerCase() === "/archive/article") {
-    const id = [...url.searchParams].find(
-      ([name]) => name.toLowerCase() === "strid",
-    )?.[1];
-    if (id) return `${url.origin}/archive/article?strid=${id}`;
-  }
+  const id = businessWeeklyArchiveId(url);
+  if (id) return `${url.origin}/archive/article?strid=${id}`;
   return `${url.origin}${url.pathname.replace(/\/$/, "")}`;
 }
 

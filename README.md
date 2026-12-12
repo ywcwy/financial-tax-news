@@ -62,9 +62,20 @@ npm run search:media -- --source ctee-news --start 2026-12-02 --end 2026-12-08 \
 
 今週刊使用 `/group_search/article?keywords={關鍵字}&sortBy=latest`，依 `page` 分頁並核對刊登日期。遇到缺頁、日期無法核實或達到 20 頁上限仍無法確認涵蓋範圍時，會保留已確認結果並列出待補查項目。今週刊也可使用 `--site-search-endpoint`。有多個關鍵字待補查時，以可重複的 `--businesstoday-fallback-keyword` 明確指定要送出的 `site:www.businesstoday.com.tw` 查詢。
 
-輸出目錄包含 `search-report.md`、`search-results.json` 和保存搜尋紀錄的 `search.sqlite`。結束碼 `0` 表示所有選定來源都完成，`2` 表示部分完成，`1` 表示指令或輸出錯誤。
+輸出目錄包含 `search-report.md` 和 `search-results.json`。CLI 與 HTTP 將搜尋執行存到同一個 `DATA_DIR/search.sqlite`（預設為 `./data/search.sqlite`）。結束碼 `0` 表示所有選定來源都完成，`2` 表示部分完成，`1` 表示指令或輸出錯誤。
 
-預設目錄為 `output/official` 和 `output/media`。只選部分來源時，依搜尋設定的來源順序用 ID 建立子目錄，多個 ID 以 `+` 相連，例如 `output/official/mof-news+mof-law` 和 `output/media/money-udn-news`。可用 `--output` 覆寫目錄。
+預設目錄為 `output/official` 和 `output/media`，可用 `OUTPUT_DIR` 設定輸出根目錄。只選部分來源時，依搜尋設定的來源順序用 ID 建立子目錄，多個 ID 以 `+` 相連，例如 `output/official/mof-news+mof-law` 和 `output/media/money-udn-news`。可用 `--output` 覆寫這次的輸出目錄。
+
+### 回填既有搜尋歷史
+
+```sh
+npm run migrate:publications
+npm run migrate:publications -- --apply
+```
+
+第一條指令唯讀預覽，第二條將回填結果寫入 `DATA_DIR/search.sqlite`。指令讀取已保存的服務 SQLite、`OUTPUT_DIR` 下的舊 CLI SQLite 和 JSON。摘要列出搜尋執行數、新增內容、新增命中、合併及無法對應的筆數。自訂輸出路徑可透過 `OUTPUT_DIR` 指向後再執行。
+
+同一搜尋來源中的同一篇報導或公告只儲存一筆發布內容，各次搜尋仍保有自己的命中與輸出。去重時忽略已知追蹤參數，保留像財政部 `cntId`、商周 `strId` 這類內容識別。回填可以重跑，原本的封存檔案採唯讀方式處理，全程使用已保存的資料。
 
 CLI 會在終端機即時顯示搜尋來源、目前處理的關鍵字或頁碼，以及各來源的完成狀態。透過 HTTP 提交搜尋時，進度會出現在伺服器的 console。
 
@@ -102,11 +113,13 @@ curl -i http://127.0.0.1:3000/search-runs \
 | `GET /search-runs`                            | 依開始時間排序的搜尋歷史                                     |
 | `GET /healthz`                                 | 服務健康檢查                                                |
 | `GET /search-runs/<runId>`                     | 整體狀態，以及 `sources` 內各來源的狀態、停止原因和最後頁次 |
-| `GET /search-runs/<runId>/results`            | 依來源與原文網址合併的結果和待補查項目                       |
+| `GET /search-runs/<runId>/results`            | 依搜尋來源與發布內容合併的結果和待補查項目                   |
 | `GET /search-runs/<runId>/search-report.md`    | 下載搜尋報告                                                |
 | `GET /search-runs/<runId>/search-results.json` | 下載可交給 dot 的搜尋結果                                   |
 
-搜尋完成（`complete`）或部分完成（`partial`）時，可下載兩份輸出。等待輸出期間，下載回傳 `409`。服務目前同時執行一筆搜尋，忙碌時的新建請求回傳 `409`，並提供 `activeRunId` 和 `Location`。服務重啟時，會依當次選定來源和已儲存的結果重建輸出。中斷或尚未開始的來源會列入待補查。
+結果畫面優先從共用 SQLite 的發布內容和搜尋命中讀取標題、網址、刊登日期及該次搜尋的關鍵字。搜尋快照提供當時的來源資訊、可對應的日期依據及待補查項目。尚未回填的歷史搜尋仍可從原有快照查閱。
+
+搜尋完成（`complete`）或部分完成（`partial`）時，可下載兩份輸出。等待輸出期間，下載回傳 `409`。服務目前同時執行一筆搜尋，忙碌時的新建請求回傳 `409`，並提供 `activeRunId` 和 `Location`。服務啟動時，會復原中斷的服務搜尋及執行租約已到期的 CLI 搜尋，依當次選定來源和已儲存的結果重建輸出。中斷或尚未開始的來源會列入待補查。
 
 JSON 的 `items` 包含各來源的搜尋結果，每筆保有發布者 `publisher`、來源和日期依據。`keywordSearches` 記錄媒體關鍵字的查詢過程。`announcements` 保留官方結果的相容格式。這些欄位固定輸出陣列，沒有對應資料時為空陣列。`source` 在單一來源時提供來源摘要，多來源時為 `null`。
 
@@ -127,4 +140,4 @@ docker run --rm -p 127.0.0.1:3000:3000 \
   -v "$PWD/output:/app/output:ro" financial-tax-news
 ```
 
-部署一個服務實例，並將 `DATA_DIR` 掛到可寫入的持久磁碟，讓 SQLite 中的執行紀錄和兩份輸出能跨重啟保留。環境變數為 `HOST`、`PORT`、`DATA_DIR`；一般啟動預設 `127.0.0.1`、`3000`、`./data`，容器預設 `0.0.0.0`、`3000`、`/data`。此版本的 API 沒有身分驗證，部署在私有網路或由具身分驗證的閘道對外提供。
+部署一個服務實例，並將 `DATA_DIR` 掛到可寫入的持久磁碟，讓 SQLite 中的執行紀錄和兩份輸出能跨重啟保留。若 CLI 在容器外執行，將它的 `DATA_DIR` 指向同一份資料庫，或在容器中執行 CLI 並為 CLI 匯出提供可寫入的目錄。主機環境預設 `HOST=127.0.0.1`、`PORT=3000`、`DATA_DIR=./data`，容器預設 `HOST=0.0.0.0`、`PORT=3000`、`DATA_DIR=/data`。此版本的 API 沒有身分驗證，部署在私有網路或由具身分驗證的閘道對外提供。

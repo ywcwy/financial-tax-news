@@ -17,6 +17,7 @@ import { searchWindow } from "../src/search.ts";
 import type { SearchSource } from "../src/tools/paginated-listing/scan.ts";
 import { paginatedListingTool } from "../src/tools/paginated-listing/index.ts";
 import { defaultSearchProfile } from "../src/search-catalog.ts";
+import { openSearchStore } from "../src/storage.ts";
 
 beforeEach((t) => {
   if ("mock" in t) t.mock.method(timers, "setTimeout", async () => {});
@@ -896,6 +897,55 @@ test("browses CLI history read-only, prefers SQLite and preserves ungrouped down
     assert.equal(results.items[0].title, article.title);
     assert.deepEqual(results.items[0].dateBasis, article.dateBasis);
     assert.equal(results.followUps[0].detail, "涵蓋範圍待確認");
+    const shared = openSearchStore(join(directory, "data", "search.sqlite"));
+    try {
+      shared.importPublications([
+        {
+          runId: id,
+          startedAt: "2026-12-11T01:00:00Z",
+          items: [
+            {
+              ...article,
+              sourceId: mediaSource.id,
+              keywordMatches: [
+                {
+                  keyword: "回填關鍵字",
+                  topicIds: [],
+                  collectionMethod: "station_search",
+                },
+              ],
+            },
+          ],
+        },
+        {
+          runId: "00000000-0000-0000-0000-000000000005",
+          startedAt: "2026-12-12T01:00:00Z",
+          items: [
+            {
+              ...article,
+              sourceId: mediaSource.id,
+              title: "共用資料庫的最新標題",
+              url: article.url + "?utm_source=new",
+            },
+          ],
+        },
+      ]);
+    } finally {
+      shared.close();
+    }
+    const indexed = await (await fetch(`${path}/results`)).json();
+    assert.deepEqual(indexed.items, [
+      {
+        title: "共用資料庫的最新標題",
+        url: article.url + "?utm_source=new",
+        publicationDate: article.publicationDate,
+        keywords: ["回填關鍵字"],
+        source: mediaSource,
+        publisher: article.publisher,
+        dateBasis: article.dateBasis,
+      },
+    ]);
+    assert.deepEqual(indexed.followUps, results.followUps);
     const download = await fetch(`${path}/search-results.json`);
     assert.match(
       download.headers.get("Content-Disposition") ?? "",

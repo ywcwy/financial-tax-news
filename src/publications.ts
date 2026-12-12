@@ -1,0 +1,160 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { SearchItem } from "./search.ts";
+import {
+  businessTodayArticleId,
+  businessWeeklyArchiveId,
+  businessWeeklyOrigin,
+  cteeArticleId,
+} from "./tools/media-search/article-identities.ts";
+
+export type PublicationItem = Pick<
+  SearchItem,
+  "url" | "title" | "publicationDate" | "keywordMatches"
+> & { sourceId: string };
+
+export type PublicationObservations = {
+  runId: string;
+  startedAt: string | null;
+  items: PublicationItem[];
+};
+
+export type PublicationHit = {
+  sourceId: string;
+  articleKey: string;
+  title: string;
+  url: string;
+  publicationDate: string;
+  keywords: string[];
+};
+
+export function publicationKey(href: string): string | undefined {
+  const url = URL.parse(href);
+  if (
+    !url ||
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password
+  )
+    return undefined;
+
+  url.hash = "";
+  const udn = ["udn.com", "www.udn.com", "money.udn.com"].includes(
+    url.hostname,
+  );
+  for (const name of [...url.searchParams.keys()]) {
+    if (/^utm_/i.test(name) || (udn && name === "from"))
+      url.searchParams.delete(name);
+  }
+  url.searchParams.sort();
+
+  // Preserve extra, unrecognized parameters even on URLs with a known ID.
+  if (url.searchParams.size === 1) {
+    const [[name, value]] = [...url.searchParams];
+    if (
+      url.hostname === "www.mof.gov.tw" &&
+      url.pathname.startsWith("/singlehtml/") &&
+      name === "cntId" &&
+      value
+    )
+      return `mof:${value}`;
+    const archiveId =
+      url.origin === businessWeeklyOrigin
+        ? businessWeeklyArchiveId(url)
+        : undefined;
+    if (archiveId && /^\d+$/.test(archiveId))
+      return `business-weekly:${archiveId}`;
+  }
+  if (!url.search) {
+    const todayId = businessTodayArticleId(url);
+    if (todayId) return `business-today:${todayId}`;
+    const cteeId = cteeArticleId(url);
+    if (cteeId) return `ctee:${cteeId}`;
+  }
+  return url.href;
+}
+
+export function preparePublicationWriter(db: DatabaseSync) {
+  const insert = db.prepare(`
+    INSERT INTO publications (source_id, article_key, title, url, publication_date, observed_at, observed_run_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (source_id, article_key) DO NOTHING
+  `);
+  const update = db.prepare(`
+    UPDATE publications
+    SET title = ?, url = ?, publication_date = ?, observed_at = ?, observed_run_id = ?
+    WHERE source_id = ? AND article_key = ?
+      AND (observed_at, observed_run_id) < (?, ?)
+  `);
+  const recordHit = db.prepare(`
+    INSERT INTO publication_hits (run_id, source_id, article_key, keywords)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT (run_id, source_id, article_key) DO NOTHING
+  `);
+
+  return ({ runId, startedAt, items }: PublicationObservations) => {
+    const hits = new Map<
+      string,
+      {
+        key: string;
+        item: PublicationItem;
+        keywords: Set<string>;
+      }
+    >();
+    let unresolved = 0;
+    for (const item of items) {
+      const key = publicationKey(item.url);
+      if (!key || !item.sourceId) {
+        unresolved++;
+        continue;
+      }
+      const identity = JSON.stringify([item.sourceId, key]);
+      let hit = hits.get(identity);
+      if (!hit) {
+        hit = { key, item, keywords: new Set() };
+        hits.set(identity, hit);
+      }
+      for (const { keyword } of item.keywordMatches ?? []) {
+        hit.keywords.add(keyword);
+      }
+    }
+
+    // Legacy SQLite timestamps may omit fractional seconds.
+    const timestamp = startedAt ? Date.parse(startedAt) : NaN;
+    const time = Number.isFinite(timestamp)
+      ? new Date(timestamp).toISOString()
+      : "";
+    let publicationsAdded = 0;
+    let hitsAdded = 0;
+    for (const { key, item, keywords } of hits.values()) {
+      const { sourceId, title, url, publicationDate } = item;
+      if (
+        insert.run(sourceId, key, title, url, publicationDate, time, runId)
+          .changes
+      )
+        publicationsAdded++;
+      else
+        update.run(
+          title,
+          url,
+          publicationDate,
+          time,
+          runId,
+          sourceId,
+          key,
+          time,
+          runId,
+        );
+
+      hitsAdded += Number(
+        recordHit.run(runId, sourceId, key, JSON.stringify([...keywords]))
+          .changes,
+      );
+    }
+    return {
+      publicationsAdded,
+      hitsAdded,
+      matchedExisting: items.length - unresolved - publicationsAdded,
+      unresolved,
+    };
+  };
+}

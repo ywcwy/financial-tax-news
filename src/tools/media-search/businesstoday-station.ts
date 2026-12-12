@@ -1,23 +1,17 @@
 import { load } from "cheerio";
 import { isDate } from "../../search.ts";
 import { readMediaPage } from "./media-request.ts";
-
-export const origin = "https://www.businesstoday.com.tw";
+import {
+  businessTodayArticleId as articleIdentity,
+  businessTodayOrigin as origin,
+} from "./article-identities.ts";
+export { articleIdentity, origin };
 export const searchRoot = new URL("/group_search/article", origin);
 export const articleScope = new URL("/article/", origin);
 export const robotsUrl = new URL("/robots.txt", origin).href;
 export const userAgent = "financial-tax-news/1.0";
 export const pageSize = 10;
 const rowSelector = ".searchresultbox .searchitem__item";
-
-export function articleIdentity(url: URL): string | null {
-  const match = url.pathname.match(
-    /^\/article\/category\/\d+\/post\/(\d+)\/?$/,
-  );
-  return url.origin === origin && !url.username && !url.password && match
-    ? match[1]!
-    : null;
-}
 
 function readListing(html: string, url: URL, page: number) {
   const $ = load(html);

@@ -236,14 +236,21 @@ export function createSearchServer(
           },
           active: isService && active?.id === id,
         });
+      if (file === "results") {
+        const hits = runs.getPublicationHits(id);
+        if (artifacts || hits.length)
+          return sendJson(
+            response,
+            200,
+            resultView(artifacts?.json, hits, run.sources),
+          );
+      }
       if (!artifacts) {
         throw new RequestError(
           run.status === "running" && isService ? 409 : 404,
           "這次搜尋沒有可用的輸出。",
         );
       }
-      if (file === "results")
-        return sendJson(response, 200, resultView(artifacts.json));
       const markdown = file === "search-report.md";
       if (markdown && report === undefined) {
         throw new RequestError(404, "這次搜尋沒有 Markdown 報告。");

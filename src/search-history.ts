@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { publicationSourceId } from "./publication-sources.ts";
+import { publicationKey, type PublicationHit } from "./publications.ts";
 import type { FollowUp, SearchItem, SearchWindow } from "./search.ts";
 import { readSearchStore, type RunSummary } from "./storage.ts";
 import type { RunSource } from "./tools/search-tool.ts";
@@ -33,7 +35,7 @@ type ExportResults = {
   })[];
 };
 
-function readExport(json: string): ExportResults | undefined {
+export function readExport(json: string): ExportResults | undefined {
   const data = JSON.parse(json) as Partial<ExportResults> | null;
   if (
     typeof data?.runId === "string" &&
@@ -60,8 +62,12 @@ function exportSources(data: ExportResults | undefined): StoredSource[] {
   ];
 }
 
-export function resultView(json: string) {
-  const data = readExport(json);
+export function resultView(
+  json: string | undefined,
+  hits: PublicationHit[],
+  runSources: RunSummary["sources"],
+) {
+  const data = json === undefined ? undefined : readExport(json);
   const sources = exportSources(data);
   const bySource = new Map(sources.map((source) => [source.id, source]));
   const articles = new Map<
@@ -77,7 +83,10 @@ export function resultView(json: string) {
         ? { kind: "government" as const, name: item.governmentDepartment }
         : undefined);
     const { keywordMatches, ...fields } = item;
-    const key = JSON.stringify([source?.id, item.url]);
+    const key = JSON.stringify([
+      source?.id,
+      publicationKey(item.url) ?? item.url,
+    ]);
     const previous = articles.get(key);
     if (previous) {
       previous.keywords = [
@@ -97,8 +106,49 @@ export function resultView(json: string) {
       });
     }
   }
+  const snapshotItems = [...articles.values()];
+  const hitSources = new Map(
+    [...sources, ...runSources].map((source) => [
+      publicationSourceId(source),
+      source,
+    ]),
+  );
+  const singleSource = runSources.length === 1 ? runSources[0] : undefined;
+  const snapshotsByPublication = new Map(
+    snapshotItems.map((item) => [
+      JSON.stringify([
+        publicationSourceId(item.source) ??
+          (!item.source || item.source.id === "legacy"
+            ? publicationSourceId(singleSource)
+            : undefined),
+        publicationKey(item.url),
+      ]),
+      item,
+    ]),
+  );
   return {
-    items: [...articles.values()],
+    items: hits.length
+      ? hits.map(
+          ({ sourceId, articleKey, title, url, publicationDate, keywords }) => {
+            const snapshot = snapshotsByPublication.get(
+              JSON.stringify([sourceId, articleKey]),
+            );
+            return {
+              title,
+              url,
+              publicationDate,
+              keywords,
+              source: snapshot?.source ?? hitSources.get(sourceId),
+              publisher:
+                snapshot?.publisher ?? bySource.get(sourceId)?.publisher,
+              dateBasis:
+                snapshot?.publicationDate === publicationDate
+                  ? snapshot.dateBasis
+                  : undefined,
+            };
+          },
+        )
+      : snapshotItems,
     followUps: (data?.followUps ?? []).map(
       ({ announcement, item = announcement, ...followUp }) => ({
         ...followUp,
@@ -108,15 +158,17 @@ export function resultView(json: string) {
   };
 }
 
-function* outputs(
+export function* outputs(
   directory: string,
+  onError = (path: string, error: unknown) =>
+    console.warn("Could not read CLI search directory", path, error),
 ): Generator<{ database?: string; export?: string }> {
   let entries;
   try {
     entries = readdirSync(directory, { withFileTypes: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      console.warn("Could not read CLI search directory", directory, error);
+      onError(directory, error);
     }
     return;
   }
@@ -131,11 +183,12 @@ function* outputs(
     : undefined;
   if (database || json) yield { database, export: json };
   for (const entry of entries) {
-    if (entry.isDirectory()) yield* outputs(join(directory, entry.name));
+    if (entry.isDirectory())
+      yield* outputs(join(directory, entry.name), onError);
   }
 }
 
-function withArchive<T>(
+export function withArchive<T>(
   path: string,
   read: (store: ReturnType<typeof readSearchStore>) => T,
 ) {
@@ -148,7 +201,7 @@ function withArchive<T>(
   }
 }
 
-function readJsonExport(path: string) {
+export function readJsonExport(path: string) {
   const json = readFileSync(path, "utf8");
   const data = readExport(json);
   if (!data) return undefined;
