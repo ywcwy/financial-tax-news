@@ -26,8 +26,7 @@ ul {
   margin: 0;
 }
 h1,
-h2,
-#result-title {
+h2 {
   font-size: 1.25rem;
   letter-spacing: 0.025em;
 }
@@ -273,13 +272,35 @@ input[type="checkbox"] {
   margin-bottom: 10px;
 }
 
-.section-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+.last-search-note {
+  margin-top: 8px;
 }
+
+.search-log {
+  margin-top: 18px;
+}
+.search-log h2 {
+  font-size: 0.9rem;
+}
+.search-log pre {
+  max-height: 15rem;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f3f6f2;
+  font:
+    0.8rem/1.55 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.search-log pre:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 .history-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
@@ -384,27 +405,6 @@ input[type="checkbox"] {
 }
 .progress-list .hint {
   margin-top: 4px;
-}
-.downloads {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.downloads a {
-  border: 1px solid #b8c8be;
-  padding: 6px 10px;
-  border-radius: 7px;
-  font-size: 0.8rem;
-  font-weight: 700;
-  text-decoration: none;
-}
-.downloads a:hover {
-  background: #e8f1e9;
-}
-.result-filter {
-  display: block;
-  width: min(270px, 100%);
-  margin-block: 14px;
 }
 .article {
   border-top: 1px solid var(--line);

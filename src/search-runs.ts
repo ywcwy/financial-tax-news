@@ -1,6 +1,7 @@
 import type { MediaSearchTopic } from "./media-search-settings.ts";
 import { join } from "node:path";
 import { buildReport, buildResults, type CompletedSource } from "./report.ts";
+import { prepareSearchRequest, selectSearchSources } from "./search-request.ts";
 import { defaultSearchProfile } from "./search-catalog.ts";
 import {
   type RunSource,
@@ -13,6 +14,12 @@ import {
 import type { SearchWindow } from "./search.ts";
 import { cliLeaseRenewalInterval, openSearchStore } from "./storage.ts";
 import { publicationSourceId } from "./publication-sources.ts";
+
+type SourceProgressContext = {
+  source: RunSource;
+  position: number;
+  total: number;
+};
 
 function interruptedSearch(
   evidence: SearchEvidence[],
@@ -151,6 +158,120 @@ export function openSearchRuns(
     };
   }
 
+  function submitPrepared(
+    {
+      window,
+      sources: selected,
+      mediaTopics,
+    }: ReturnType<typeof prepareSearchRequest>,
+    {
+      exportDirectory,
+      onProgress,
+    }: {
+      exportDirectory?: string;
+      onProgress?: (message: string, context?: SourceProgressContext) => void;
+    } = {},
+  ) {
+    const plan = selected.map((definition) =>
+      describeSource(definition, mediaTopics),
+    );
+    const runId = store.createRun(
+      window,
+      plan.map(({ source }) => source),
+      origin,
+    );
+    const log =
+      logProgress || onProgress
+        ? (message: string, context?: SourceProgressContext) => {
+            if (logProgress) {
+              const prefix = context
+                ? `[${context.position}/${context.total} ${context.source.id}] `
+                : "";
+              logProgress(`[搜尋 ${runId}] ${prefix}${message}`);
+            }
+            onProgress?.(message, context);
+          }
+        : undefined;
+
+    async function execute() {
+      try {
+        log?.(
+          `開始搜尋 ${window.start} 至 ${window.end}，共 ${plan.length} 個來源。`,
+        );
+        log?.("搜尋中…");
+        const completed: CompletedSource[] = [];
+        for (const [index, { source, tool }] of plan.entries()) {
+          const context = { source, position: index + 1, total: plan.length };
+          const progress = log
+            ? (message: string) => log(message, context)
+            : undefined;
+          store.saveSourceProgress(runId, source.id, "running");
+          progress?.(`開始搜尋 ${source.name}。`);
+          const evidence: SearchEvidence[] = [];
+          const outcome = await tool.search(
+            window,
+            (record) => {
+              store.recordEvidence(
+                runId,
+                source.id,
+                evidence.length + 1,
+                record,
+              );
+              evidence.push(record);
+            },
+            progress,
+          );
+          store.saveSourceProgress(
+            runId,
+            source.id,
+            outcome.status,
+            outcome.stopReason,
+          );
+          completed.push({ source, outcome: { ...outcome, evidence } });
+          progress?.(
+            outcome.status === "complete"
+              ? "搜尋來源完成。"
+              : "搜尋來源部分完成。",
+          );
+        }
+        const result = finish(runId, window, completed, exportDirectory);
+        log?.(
+          `搜尋已結束，共${result.items.length} 筆結果，${result.followUps.length} 項待補查。`,
+        );
+        return result;
+      } catch (error) {
+        try {
+          store.failRun(runId);
+        } catch (storageError) {
+          throw new AggregateError(
+            [error, storageError],
+            "無法執行搜尋並記錄失敗狀態。",
+          );
+        } finally {
+          log?.("搜尋已結束（失敗）。");
+        }
+        throw error;
+      }
+    }
+
+    const heartbeat =
+      origin === "cli"
+        ? setInterval(() => {
+            try {
+              store.renewCliLease(runId);
+            } catch (error) {
+              logProgress?.(
+                `[搜尋 ${runId}] 無法更新執行租約。${String(error)}`,
+              );
+            }
+          }, cliLeaseRenewalInterval).unref()
+        : undefined;
+    return {
+      runId,
+      completion: execute().finally(() => clearInterval(heartbeat)),
+    };
+  }
+
   return {
     submit(
       window: SearchWindow,
@@ -164,105 +285,21 @@ export function openSearchRuns(
         mediaTopics?: readonly MediaSearchTopic[];
       } = {},
     ) {
-      const selected =
-        sourceIds === undefined
-          ? sources
-          : sources.filter(({ id }) => sourceIds.includes(id));
-      if (
-        !selected.length ||
-        sourceIds?.some((id) => !selected.some((entry) => entry.id === id))
-      ) {
+      const selection = selectSearchSources(
+        sources,
+        sources,
+        sources,
+        sourceIds,
+      );
+      if (selection.kind !== "selected") {
         throw new Error(
           `來源須為 ${sources.map(({ id }) => id).join(" 或 ")}。`,
         );
       }
-      const plan = selected.map((definition) =>
-        describeSource(definition, mediaTopics),
-      );
-      const runId = store.createRun(
-        window,
-        plan.map(({ source }) => source),
-        origin,
-      );
-
-      async function execute() {
-        try {
-          const log = logProgress
-            ? (message: string) => logProgress(`[搜尋 ${runId}] ${message}`)
-            : undefined;
-          log?.(
-            `開始搜尋 ${window.start} 至 ${window.end}，共 ${plan.length} 個來源。`,
-          );
-          const completed: CompletedSource[] = [];
-          for (const [index, { source, tool }] of plan.entries()) {
-            const progress = log
-              ? (message: string) =>
-                  log(`[${index + 1}/${plan.length} ${source.id}] ${message}`)
-              : undefined;
-            store.saveSourceProgress(runId, source.id, "running");
-            progress?.(`開始搜尋 ${source.name}。`);
-            const evidence: SearchEvidence[] = [];
-            const outcome = await tool.search(
-              window,
-              (record) => {
-                store.recordEvidence(
-                  runId,
-                  source.id,
-                  evidence.length + 1,
-                  record,
-                );
-                evidence.push(record);
-              },
-              progress,
-            );
-            store.saveSourceProgress(
-              runId,
-              source.id,
-              outcome.status,
-              outcome.stopReason,
-            );
-            completed.push({ source, outcome: { ...outcome, evidence } });
-            progress?.(
-              outcome.status === "complete"
-                ? "搜尋來源完成。"
-                : "搜尋來源部分完成。",
-            );
-          }
-          const result = finish(runId, window, completed, exportDirectory);
-          log?.(
-            `輸出已產生，${result.items.length} 筆結果，${result.followUps.length} 項待補查。`,
-          );
-          return result;
-        } catch (error) {
-          try {
-            store.failRun(runId);
-          } catch (storageError) {
-            throw new AggregateError(
-              [error, storageError],
-              "無法執行搜尋並記錄失敗狀態。",
-            );
-          }
-          throw error;
-        }
-      }
-
-      const heartbeat =
-        origin === "cli"
-          ? setInterval(() => {
-              try {
-                store.renewCliLease(runId);
-              } catch (error) {
-                logProgress?.(
-                  `[搜尋 ${runId}] 無法更新執行租約。${String(error)}`,
-                );
-              }
-            }, cliLeaseRenewalInterval).unref()
-          : undefined;
-      return {
-        runId,
-        completion: execute().finally(() => clearInterval(heartbeat)),
-      };
+      const prepared = prepareSearchRequest(window, selection.sources);
+      return submitPrepared({ ...prepared, mediaTopics }, { exportDirectory });
     },
+    submitPrepared,
     listRuns: store.listRuns,
     getRun: store.getRun,
     getArtifacts: store.getArtifacts,

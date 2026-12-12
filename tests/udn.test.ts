@@ -270,17 +270,20 @@ test("opens the same keyword URL in a browser and uses its fully loaded results"
   let loadedStartDate = "";
   let loadedUserAgent = "";
   let closed = false;
+  const progress: string[] = [];
   const source = createUdnSource({
     wait: async () => {},
     topics: [{ id: "income-tax", name: "所得稅", keywords: ["綜合所得稅"] }],
     browserFactory: async (userAgent) => {
       loadedUserAgent = userAgent;
       return {
-        async load(url, startDate, _progress, allowsPath) {
+        async load(url, startDate, batchProgress, allowsPath) {
           loadedUrl = url;
           loadedStartDate = startDate;
           assert.equal(allowsPath(url), true);
           assert.equal(allowsPath(new URL("/news/preview/123", url)), false);
+          batchProgress(1);
+          batchProgress(1, 2);
           return {
             html: searchPage(),
             exhausted: true,
@@ -304,7 +307,10 @@ test("opens the same keyword URL in a browser and uses its fully loaded results"
         : new Response('<p>找到 2 筆</p><div class="load-more">載入更多</div>');
     },
   });
-  const runs = openSearchRuns(directory, { sources: [source] });
+  const runs = openSearchRuns(directory, {
+    sources: [source],
+    logProgress: (message) => progress.push(message),
+  });
   t.after(runs.close);
 
   const result = await runs.submit(window).completion;
@@ -315,6 +321,17 @@ test("opens the same keyword URL in a browser and uses its fully loaded results"
   );
   assert.equal(loadedStartDate, "2026-12-02");
   assert.equal(loadedUserAgent, "financial-tax-news/1.0");
+  assert.deepEqual(
+    progress
+      .map((message) => message.split("] ").at(-1))
+      .filter((message) => message?.startsWith("關鍵字 1/1")),
+    [
+      "關鍵字 1/1「綜合所得稅」，讀取第 1 頁。",
+      "關鍵字 1/1「綜合所得稅」，第 1 頁讀到 0 筆。",
+      "關鍵字 1/1「綜合所得稅」，讀取第 1 批。",
+      "關鍵字 1/1「綜合所得稅」，第 1 批讀到 2 筆。",
+    ],
+  );
   assert.equal(closed, true);
   assert.equal(result.status, "complete");
   assert.equal(result.items.length, 2);

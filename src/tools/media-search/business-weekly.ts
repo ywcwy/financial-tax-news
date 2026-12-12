@@ -1,3 +1,4 @@
+import { keywordPageProgress, type PageProgress } from "./keyword-progress.ts";
 import { load } from "cheerio";
 import {
   isDate,
@@ -20,6 +21,7 @@ import {
 } from "./article-identities.ts";
 import {
   hasStationOutage,
+  reconcileArticleFallback,
   verifySiteSearchArticles,
 } from "./article-fallback.ts";
 import {
@@ -187,7 +189,10 @@ function createTool({
         return { status: "partial", stopReason: "coverage_unverified" };
       }
 
-      async function searchKeyword({ keyword, topicIds }: Keyword) {
+      async function searchKeyword(
+        { keyword, topicIds }: Keyword,
+        pageProgress: PageProgress,
+      ) {
         const query = new URL(stationUrl);
         query.searchParams.set("keyword", keyword);
         const items: SearchItem[] = [];
@@ -222,6 +227,7 @@ function createTool({
             overlap: 0,
           };
           pages.push(pageEvidence);
+          pageProgress(page);
 
           try {
             const { response, text, diagnostic } = await readMediaPage(
@@ -246,6 +252,7 @@ function createTool({
             const { total, rows } = parseStationPage(text);
             if (total !== null) pageEvidence.reportedTotal = total;
             pageEvidence.matchedElements = rows.length;
+            pageProgress(page, rows.length);
             const dates = rows.map(({ rawDate }) => normalizedDate(rawDate));
             for (const date of dates) {
               if (date && previousDate && date > previousDate) {
@@ -253,10 +260,6 @@ function createTool({
               }
               if (date) previousDate = date;
             }
-            const pageNumber =
-              keywords.findIndex(
-                ({ keyword: candidate }) => candidate === keyword,
-              ) + 1;
             const previouslyObserved = new Set(observedUrls);
 
             for (const { title, url, rawDate } of rows) {
@@ -320,9 +323,6 @@ function createTool({
               });
             }
 
-            progress?.(
-              `關鍵字 ${pageNumber}/${keywords.length}「${keyword}」，第 ${page} 頁讀到 ${rows.length} 筆，累計 ${observedUrls.size} 筆。`,
-            );
             if (total === null)
               throw new Error("站內搜尋未回傳有效的結果總筆數。");
             firstTotal ??= total;
@@ -424,10 +424,10 @@ function createTool({
       const pending: PendingKeyword[] = [];
       for (const [index, entry] of keywords.entries()) {
         const { keyword, topicIds } = entry;
-        progress?.(
-          `搜尋第 ${index + 1}/${keywords.length} 個關鍵字「${keyword}」。`,
+        const station = await searchKeyword(
+          entry,
+          keywordPageProgress(progress, keyword, index, keywords.length),
         );
-        const station = await searchKeyword(entry);
         const { items, articleIssues, reason, diagnostic, query, method } =
           station;
         progress?.(
@@ -502,50 +502,39 @@ function createTool({
           },
         });
         if (fallback.kind !== "keyword") continue;
-        const { attempted, query, verifiedIdentities } = fallback;
-        const unresolvedArticles = articleIssues.filter(
-          ({ item }) =>
-            !item?.url ||
-            !verifiedIdentities.has(articleIdentity(new URL(item.url))),
-        );
-        const siteIssues =
-          fallback.onlyOutsideWindow &&
-          articleIssues.length &&
-          !unresolvedArticles.length
-            ? []
-            : fallback.issues;
-        const followUps = [
-          ...siteIssues.map(({ detail, ...issue }) => ({
-            ...followUp(keyword, detail),
-            ...issue,
-          })),
-          ...unresolvedArticles,
-        ];
+        const { query } = fallback;
+        const { articles, retained, followUps, collectionMethod } =
+          reconcileArticleFallback(fallback, {
+            keyword,
+            identity: (url) => articleIdentity(new URL(url)),
+            listing: { items: stationItems },
+            articleIssues: articleIssues.map((issue) => [
+              issue.item?.url ? articleIdentity(new URL(issue.item.url)) : null,
+              issue,
+            ]),
+            clearOutsideWindowIssue: true,
+          });
         const items: SearchItem[] = [
-          ...stationItems.filter(
-            ({ url }) => !verifiedIdentities.has(articleIdentity(new URL(url))),
-          ),
-          ...fallback.articles.map(
-            ({ title, url, date, rawDate }): SearchItem => ({
-              title,
-              url,
-              publicationDate: date,
-              dateBasis: {
-                field: "商業周刊原文／刊登日期",
-                raw: rawDate,
-                sourceUrl: url,
+          ...retained,
+          ...articles.map(({ title, url, date, rawDate }): SearchItem => ({
+            title,
+            url,
+            publicationDate: date,
+            dateBasis: {
+              field: "商業周刊原文／刊登日期",
+              raw: rawDate,
+              sourceUrl: url,
+            },
+            keywordMatches: [
+              {
+                keyword,
+                topicIds,
+                collectionMethod: "site_search",
+                query,
+                reason,
               },
-              keywordMatches: [
-                {
-                  keyword,
-                  topicIds,
-                  collectionMethod: "site_search",
-                  query,
-                  reason,
-                },
-              ],
-            }),
-          ),
+            ],
+          })),
         ];
         record({
           items,
@@ -553,7 +542,7 @@ function createTool({
           search: {
             keyword,
             topicIds,
-            collectionMethod: attempted ? "site_search" : "not_run",
+            collectionMethod,
             query,
             reason,
           },

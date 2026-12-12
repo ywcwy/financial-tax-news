@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="/search-ui.css" />
     <script type="module" src="/search-ui.js"></script>
   </head>
+
   <body>
     <header class="masthead">
       <div class="shell">
@@ -71,9 +72,28 @@
             開始搜尋
           </button>
         </form>
+        <p
+          id="last-search-note"
+          class="hint last-search-note"
+          role="status"
+          hidden
+        >
+          <span id="last-search-text"></span
+          ><a id="last-search-link" href="#results">搜尋結果</a>查看
+        </p>
+        <section id="search-log" class="search-log" hidden>
+          <h2 id="search-log-title">搜尋進度</h2>
+          <pre
+            id="search-log-lines"
+            tabindex="0"
+            aria-labelledby="search-log-title"
+          ></pre>
+        </section>
       </section>
       <section class="card run-panel" aria-labelledby="run-title">
-        <h2 id="run-title">搜尋執行</h2>
+        <h2 id="run-title">
+          搜尋執行結果 <span id="result-count" class="count" hidden></span>
+        </h2>
         <div class="history-controls">
           <label>歷史來源<select id="history-source" disabled></select></label>
           <label>搜尋執行歷史<select id="history" disabled></select></label>
@@ -85,18 +105,10 @@
           <section
             class="results"
             id="results"
-            aria-labelledby="result-title"
+            aria-label="搜尋結果"
+            tabindex="-1"
             hidden
           >
-            <div class="section-heading">
-              <h3 id="result-title">
-                所選執行的結果 <span id="result-count" class="count"></span>
-              </h3>
-              <div id="downloads" class="downloads"></div>
-            </div>
-            <label class="result-filter"
-              >依來源篩選<select id="result-source"></select
-            ></label>
             <div id="articles"></div>
             <details id="follow-up" class="follow-up">
               <summary id="follow-up-summary"></summary>

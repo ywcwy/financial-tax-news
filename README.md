@@ -77,7 +77,7 @@ npm run migrate:publications -- --apply
 
 同一搜尋來源中的同一篇報導或公告只儲存一筆發布內容，各次搜尋仍保有自己的命中與輸出。去重時忽略已知追蹤參數，保留像財政部 `cntId`、商周 `strId` 這類內容識別。回填可以重跑，原本的封存檔案採唯讀方式處理，全程使用已保存的資料。
 
-CLI 會在終端機即時顯示搜尋來源、目前處理的關鍵字或頁碼，以及各來源的完成狀態。透過 HTTP 提交搜尋時，進度會出現在伺服器的 console。
+CLI 會在終端機即時顯示搜尋來源、關鍵字、頁次和完成狀態。透過 HTTP 提交搜尋時，伺服器的 console 會即時顯示進度，網頁則每 3 秒更新「開始搜尋」按鈕下方的搜尋紀錄。
 
 政府來源逐頁依序讀取，每次請求前隨機等待 1–3 秒。
 
@@ -95,7 +95,7 @@ npm run search -- --source mof-law --start 2026-11-21 --end 2026-11-27
 
 在介面選擇起訖日與來源，可把官方與媒體來源放在同一筆搜尋執行。選擇媒體來源時，從主題清單勾選至少一個關鍵字。服務依來源顯示搜尋進度，重新整理頁面可回到同一筆執行。若已有搜尋進行中，頁面會保留目前條件並提供執行中搜尋的連結。
 
-可在「歷史來源」篩選搜尋執行，並從「搜尋執行歷史」依時間選擇。歷史合併服務的 SQLite 紀錄及 `OUTPUT_DIR` 下的 CLI 輸出（預設為 `./output`）。同一執行 ID 以 SQLite 保存的輸出為準。只有 JSON 的執行可瀏覽並下載 JSON，開始時間標示為未知。若啟用中時新聞網，請在服務環境提供 `FNA_KEY`。
+可在「歷史來源」篩選搜尋執行，並從「搜尋執行歷史」依時間選擇。歷史合併服務的 SQLite 紀錄及 `OUTPUT_DIR` 下的 CLI 輸出（預設為 `./output`）。同一執行 ID 以 SQLite 保存的輸出為準。只有 JSON 的執行可瀏覽，並可從 HTTP 路徑下載 JSON，開始時間標示為未知。若啟用中時新聞網，請在服務環境提供 `FNA_KEY`。
 
 以下請求會搜尋全部已啟用的官方來源。若要選定來源，請在 JSON 中加上 `sourceIds` 字串陣列。選到媒體時，同時提供 `keywords` 字串陣列，值限於 `GET /search-options` 列出的關鍵字。
 
@@ -112,7 +112,7 @@ curl -i http://127.0.0.1:3000/search-runs \
 | `GET /search-options`                         | 來源啟用狀態及主題關鍵字                                     |
 | `GET /search-runs`                            | 依開始時間排序的搜尋歷史                                     |
 | `GET /healthz`                                 | 服務健康檢查                                                |
-| `GET /search-runs/<runId>`                     | 整體狀態，以及 `sources` 內各來源的狀態、停止原因和最後頁次 |
+| `GET /search-runs/<runId>`                     | 整體與各來源狀態、最後頁次，以及最近一次 HTTP 執行的 `progressLog` |
 | `GET /search-runs/<runId>/results`            | 依搜尋來源與發布內容合併的結果和待補查項目                   |
 | `GET /search-runs/<runId>/search-report.md`    | 下載搜尋報告                                                |
 | `GET /search-runs/<runId>/search-results.json` | 下載可交給 dot 的搜尋結果                                   |

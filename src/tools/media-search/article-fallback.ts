@@ -1,4 +1,9 @@
-import { isDate, type FollowUp, type SearchWindow } from "../../search.ts";
+import {
+  isDate,
+  type FollowUp,
+  type SearchItem,
+  type SearchWindow,
+} from "../../search.ts";
 import { waitBeforeRequest } from "../request-delay.ts";
 import { readRobots, robotsAllows, robotsAllowsInScope } from "../robots.ts";
 import type { SiteSearchTool } from "../site-search.ts";
@@ -55,6 +60,85 @@ type ArticleFallbackResult =
       verifiedIdentities: ReadonlySet<string>;
       issues: VerificationIssue[];
     };
+
+type KeywordFallback = Extract<ArticleFallbackResult, { kind: "keyword" }>;
+
+type ListingEvidence =
+  | { confirmedIdentities?: ReadonlySet<string> }
+  | { items: readonly SearchItem[]; keepMatchingDates?: boolean };
+
+export function reconcileArticleFallback(
+  fallback: KeywordFallback,
+  {
+    keyword,
+    identity,
+    listing,
+    articleIssues = [],
+    clearOutsideWindowIssue = false,
+  }: {
+    keyword: string;
+    identity: (url: string) => string | null;
+    listing: ListingEvidence;
+    articleIssues?: Iterable<readonly [string | null | undefined, FollowUp]>;
+    clearOutsideWindowIssue?: boolean;
+  },
+) {
+  const retained: SearchItem[] = [];
+  let confirmed: ReadonlySet<string | null> | undefined;
+  if ("items" in listing) {
+    const dates = listing.keepMatchingDates
+      ? new Map(fallback.articles.map(({ url, date }) => [identity(url), date]))
+      : undefined;
+    for (const item of listing.items) {
+      const key = identity(item.url);
+      if (
+        key === null ||
+        !fallback.verifiedIdentities.has(key) ||
+        dates?.get(key) === item.publicationDate
+      ) {
+        retained.push(item);
+      }
+    }
+    if (dates) confirmed = new Set(retained.map(({ url }) => identity(url)));
+  } else {
+    confirmed = listing.confirmedIdentities;
+  }
+  const articles = confirmed
+    ? fallback.articles.filter(({ url }) => !confirmed.has(identity(url)))
+    : fallback.articles;
+
+  const unresolved: FollowUp[] = [];
+  let hadArticleIssues = false;
+  for (const [key, issue] of articleIssues) {
+    hadArticleIssues = true;
+    if (key == null || !fallback.verifiedIdentities.has(key)) {
+      unresolved.push(issue);
+    }
+  }
+  // Some sources treat a confirmed original outside the window as resolving
+  // a known listing issue. It does not establish coverage for other queries.
+  const issues =
+    clearOutsideWindowIssue &&
+    fallback.onlyOutsideWindow &&
+    hadArticleIssues &&
+    !unresolved.length
+      ? []
+      : fallback.issues;
+  const followUps: FollowUp[] = issues.map(({ detail, ...issue }) => ({
+    reason: "coverage_unverified",
+    detail: `搜尋關鍵字「${keyword}」：${detail}`,
+    ...issue,
+  }));
+  followUps.push(...unresolved);
+  return {
+    articles,
+    retained,
+    followUps,
+    collectionMethod: fallback.attempted
+      ? ("site_search" as const)
+      : ("not_run" as const),
+  };
+}
 
 function candidateUrl(href: string, scope: URL): URL | null {
   if (!href.trim() || href.trim().startsWith("#")) return null;

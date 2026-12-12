@@ -1,3 +1,4 @@
+import { keywordPageProgress } from "./keyword-progress.ts";
 import { load } from "cheerio";
 import {
   dateFromRoc,
@@ -13,7 +14,10 @@ import {
   type MediaSearchTopic,
 } from "../../media-search-settings.ts";
 import { waitBeforeRequest } from "../request-delay.ts";
-import { verifySiteSearchArticles } from "./article-fallback.ts";
+import {
+  reconcileArticleFallback,
+  verifySiteSearchArticles,
+} from "./article-fallback.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import { readRobots, robotsAllows, robotsAllowsInScope } from "../robots.ts";
 import { mediaArticleUrl } from "./media-request.ts";
@@ -56,6 +60,7 @@ interface ParsedSearchPage {
   needsContinuation: boolean;
   resultCount: number | null;
   selectorMatchCount: number;
+  visibleCount: number;
 }
 
 interface PendingKeyword {
@@ -156,6 +161,7 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedSearchPage {
     needsContinuation,
     resultCount,
     selectorMatchCount: resultLinks.length,
+    visibleCount: visibleArticleUrls.size,
   };
 }
 
@@ -391,8 +397,13 @@ export function createUdnSearchTool({
             );
             continue;
           }
-          const keywordLabel = `關鍵字 ${index + 1}/${allKeywords.length}「${keyword}」`;
-          progress?.(`${keywordLabel}，查詢站內搜尋。`);
+          const pageProgress = keywordPageProgress(
+            progress,
+            keyword,
+            index,
+            allKeywords.length,
+          );
+          pageProgress(1);
           try {
             const { response, text } = await responseText(
               sendRequest,
@@ -515,13 +526,13 @@ export function createUdnSearchTool({
               continue;
             }
             const initialParsed = parseSearchPage(text, url);
+            pageProgress(1, initialParsed.visibleCount);
             let parsed = initialParsed;
             let browserExhausted = false;
             const browserAttempted = parsed.needsContinuation;
             let browserFailure: string | undefined;
             let browserResult: BrowserLoadResult | undefined;
             if (parsed.needsContinuation) {
-              progress?.(`${keywordLabel}，啟動瀏覽器續載。`);
               try {
                 browserSession ??= await browserFactory(
                   userAgent,
@@ -531,9 +542,13 @@ export function createUdnSearchTool({
                 browserResult = await browserSession.load(
                   url,
                   window.start,
-                  progress
-                    ? (message) => progress(`${keywordLabel}，${message}`)
-                    : undefined,
+                  keywordPageProgress(
+                    progress,
+                    keyword,
+                    index,
+                    allKeywords.length,
+                    "批",
+                  ),
                   (target) => robotsAllows(robots, target, userAgent),
                 );
                 parsed = parseSearchPage(browserResult.html, url);
@@ -817,32 +832,31 @@ export function createUdnSearchTool({
         if (fallback.kind === "keyword") {
           const [entry] = pending;
           if (entry) {
-            const items = fallback.articles
-              .filter(
-                ({ url }) =>
-                  !entry.confirmedPaths?.has(articlePath(new URL(url))),
-              )
-              .map(({ title, url, date, rawDate }) =>
-                evidenceItem(
-                  { title, url, date, rawDate },
-                  entry.keyword,
-                  entry.topicIds,
-                  "site_search",
-                  fallback.query,
-                  url,
-                  entry.reason,
-                ),
-              );
+            const { articles, followUps, collectionMethod } =
+              reconcileArticleFallback(fallback, {
+                keyword: entry.keyword,
+                identity: (url) => articlePath(new URL(url)),
+                listing: { confirmedIdentities: entry.confirmedPaths },
+              });
+            const items = articles.map(({ title, url, date, rawDate }) =>
+              evidenceItem(
+                { title, url, date, rawDate },
+                entry.keyword,
+                entry.topicIds,
+                "site_search",
+                fallback.query,
+                url,
+                entry.reason,
+              ),
+            );
             save(
               keywordEvidence(
                 entry.keyword,
                 entry.topicIds,
-                fallback.attempted ? "site_search" : "not_run",
+                collectionMethod,
                 fallback.query,
                 items,
-                fallback.issues.map(({ detail, item, diagnostic }) =>
-                  followUp(detail, entry.keyword, { item, diagnostic }),
-                ),
+                followUps,
                 entry.reason,
               ),
             );

@@ -302,49 +302,62 @@ test("retains confirmed results and marks coverage partial when the station page
   assert.ok(result.followUps.some(({ detail }) => /20 頁上限/.test(detail)));
 });
 
-test("uses a verified original date when fallback contradicts the listing date", async () => {
-  const articleUrl = `${origin}/article/category/183013/post/202612010007/`;
-  const unresolvedUrl = `${origin}/article/unrecognized-article`;
-  const result = await search({
-    topics: [{ ...topics[0]!, keywords: ["所得稅"] }],
-    request: async (input) => {
-      const url = new URL(String(input));
-      if (url.pathname === "/robots.txt") return new Response("User-agent: *");
-      if (url.href === articleUrl) {
+for (const [originalDate, retainsListing] of [
+  ["2026-12-07", true],
+  ["2026-12-08", false],
+] as const) {
+  test(`reconciles the listing with the verified original date ${originalDate}`, async () => {
+    const articleUrl = `${origin}/article/category/183013/post/202612010007/`;
+    const unresolvedUrl = `${origin}/article/unrecognized-article`;
+    const result = await search({
+      topics: [{ ...topics[0]!, keywords: ["所得稅"] }],
+      request: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === "/robots.txt")
+          return new Response("User-agent: *");
+        if (url.href === articleUrl) {
+          return new Response(
+            fixture("article").replace(
+              "2026-12-10T17:02:00",
+              `${originalDate}T17:02:00`,
+            ),
+          );
+        }
+        if (url.searchParams.has("page")) {
+          return new Response(secondPage.replaceAll("1515", "20"));
+        }
         return new Response(
-          fixture("article").replace(
-            "2026-12-10T17:02:00",
-            "2026-12-08T17:02:00",
-          ),
+          firstPage
+            .replaceAll("1515", "20")
+            .replace(
+              `${origin}/article/category/183022/post/202612030006/`,
+              unresolvedUrl,
+            ),
         );
-      }
-      if (url.searchParams.has("page")) {
-        return new Response(secondPage.replaceAll("1515", "20"));
-      }
-      return new Response(
-        firstPage
-          .replaceAll("1515", "20")
-          .replace(
-            `${origin}/article/category/183022/post/202612030006/`,
-            unresolvedUrl,
-          ),
-      );
-    },
-    siteSearch: {
-      async search() {
-        return [{ title: "搜尋線索", url: articleUrl }];
       },
-    },
-  });
+      siteSearch: {
+        async search() {
+          return [{ title: "搜尋線索", url: articleUrl }];
+        },
+      },
+    });
 
-  assert.equal(result.outcome.status, "partial");
-  assert.ok(!result.items.some(({ url }) => url === articleUrl));
-  assert.ok(
-    result.items.some(
-      ({ publicationDate }) => publicationDate === "2026-12-02",
-    ),
-  );
-  assert.ok(
-    result.followUps.some(({ item }) => item?.url?.startsWith(unresolvedUrl)),
-  );
-});
+    assert.equal(result.outcome.status, "partial");
+    const matches = result.items.filter(({ url }) => url === articleUrl);
+    assert.deepEqual(
+      matches.map((item) => ({
+        date: item.publicationDate,
+        method: item.keywordMatches?.[0]?.collectionMethod,
+      })),
+      retainsListing ? [{ date: originalDate, method: "station_search" }] : [],
+    );
+    assert.ok(
+      result.items.some(
+        ({ publicationDate }) => publicationDate === "2026-12-02",
+      ),
+    );
+    assert.ok(
+      result.followUps.some(({ item }) => item?.url?.startsWith(unresolvedUrl)),
+    );
+  });
+}

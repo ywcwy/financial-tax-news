@@ -1,3 +1,4 @@
+import { keywordPageProgress, type PageProgress } from "./keyword-progress.ts";
 import {
   mediaSearchTopics,
   uniqueMediaKeywords,
@@ -14,6 +15,7 @@ import type { SearchEvidence, SourceDefinition } from "../search-tool.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import {
   hasStationOutage,
+  reconcileArticleFallback,
   verifySiteSearchArticles,
 } from "./article-fallback.ts";
 import { mediaErrorMessage, pacedFetch } from "./media-request.ts";
@@ -97,7 +99,7 @@ async function searchKeyword(
   window: SearchWindow,
   request: typeof fetch,
   getRobots: () => string | undefined,
-  progress?: (message: string) => void,
+  pageProgress: PageProgress,
 ) {
   const query = searchUrl(entry.keyword);
   const search: KeywordSearch = {
@@ -131,7 +133,7 @@ async function searchKeyword(
       break;
     }
 
-    progress?.(`關鍵字「${entry.keyword}」，讀取第 ${page} 頁。`);
+    pageProgress(page);
     search.collectionMethod = "station_search";
     diagnostic = { stage: "station_search", url: url.href };
     try {
@@ -158,6 +160,7 @@ async function searchKeyword(
 
       const { rows, total, returnedPage, hasNext, empty, latest } =
         result.listing;
+      pageProgress(page, rows.length);
       const lastPage = Math.ceil(total / pageSize);
       const overlap = rows.filter(
         ({ identity }) => identity && seen.has(identity),
@@ -313,7 +316,12 @@ export function createBusinessTodaySource({
             window,
             sendRequest,
             () => robots,
-            progress,
+            keywordPageProgress(
+              progress,
+              entry.keyword,
+              index,
+              keywords.length,
+            ),
           );
           reachability.push(
             result.search.diagnostic?.pagination?.pages.some(
@@ -412,48 +420,24 @@ export function createBusinessTodaySource({
             query: fallback.query,
             reason,
           };
-          const originalDates = new Map(
-            fallback.articles.map(({ url, date }) => [
-              articleIdentity(new URL(url)),
-              date,
-            ]),
+          const { articles, retained, followUps, collectionMethod } =
+            reconcileArticleFallback(fallback, {
+              keyword,
+              identity: (url) => articleIdentity(new URL(url)),
+              listing: { items: stationItems, keepMatchingDates: true },
+              articleIssues: missing,
+            });
+          const items = articles.map(({ title, url, date, rawDate }) =>
+            resultItem(match, title, url, date, rawDate, url),
           );
-          const retained = stationItems.filter(({ url, publicationDate }) => {
-            const identity = articleIdentity(new URL(url))!;
-            return (
-              !fallback.verifiedIdentities.has(identity) ||
-              originalDates.get(identity) === publicationDate
-            );
-          });
-          const retainedIdentities = new Set(
-            retained.map(({ url }) => articleIdentity(new URL(url))),
-          );
-          const items = fallback.articles
-            .filter(
-              ({ url }) =>
-                !retainedIdentities.has(articleIdentity(new URL(url))),
-            )
-            .map(({ title, url, date, rawDate }) =>
-              resultItem(match, title, url, date, rawDate, url),
-            );
           record({ items: retained, followUps: stationIssues, search });
-          const followUps: FollowUp[] = fallback.issues.map(
-            ({ detail, diagnostic, item }) => ({
-              ...followUp(keyword, detail, diagnostic),
-              item,
-            }),
-          );
-          for (const [identity, issue] of missing) {
-            if (!fallback.verifiedIdentities.has(identity))
-              followUps.push(issue);
-          }
           partial ||= followUps.length > 0;
           record({
             items,
             followUps,
             search: {
               ...match,
-              collectionMethod: fallback.attempted ? "site_search" : "not_run",
+              collectionMethod,
             },
           });
         }

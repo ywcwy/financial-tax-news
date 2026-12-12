@@ -7,12 +7,16 @@ import {
   createMediaSources,
   defaultMediaSearchProfile,
 } from "./media-search-catalog.ts";
-import { uniqueMediaKeywords } from "./media-search-settings.ts";
+import {
+  isConfiguredMediaKeyword,
+  prepareSearchRequest,
+  selectSearchSources,
+} from "./search-request.ts";
 import { openSearchRuns } from "./search-runs.ts";
 import { searchWindow } from "./search.ts";
 import { createEndpointSiteSearch } from "./tools/site-search.ts";
-import { validateChinaTimesWindow } from "./tools/media-search/chinatimes.ts";
 import { enabledSources } from "./source-switches.ts";
+import type { SourceDefinition } from "./tools/search-tool.ts";
 
 const usage =
   "npm run search -- --start YYYY-MM-DD --end YYYY-MM-DD [--profile official|media] [--source ID ...] [--output directory]";
@@ -43,7 +47,7 @@ async function main(argv: string[]) {
   const registeredSources = new Set<string>(
     profile.sources.map(({ id }) => id),
   );
-  const activeSources = enabledSources(profile.sources);
+  const activeSources = enabledSources<SourceDefinition>(profile.sources);
   const enabledIds = activeSources.map(({ id }) => id);
   if (values.help) {
     const outputHint = `預設輸出到 output/${profileName}，只選部分來源時依來源 ID 建立子目錄。`;
@@ -69,25 +73,30 @@ async function main(argv: string[]) {
     values.end ?? "",
     profile.timeZone,
   );
-  const requestedSources = new Set(values.source ?? enabledIds);
-  const unknown = [...requestedSources].filter(
-    (id) => !registeredSources.has(id),
+  const selection = selectSearchSources(
+    profile.sources,
+    activeSources,
+    activeSources,
+    values.source,
   );
-  if (unknown.length) {
-    throw new Error(`此搜尋設定沒有來源 ${unknown.join("、")}。`);
-  }
-  const selectedSourceIds = enabledIds.filter((id) => requestedSources.has(id));
-  if (selectedSourceIds.length !== requestedSources.size) {
-    const disabled = [...requestedSources].filter(
-      (id) => !enabledIds.includes(id),
-    );
+  if (selection.kind === "unavailable") {
+    const unknown = selection.unavailable
+      .filter(({ kind }) => kind === "unknown")
+      .map(({ id }) => id);
+    if (unknown.length) {
+      throw new Error(`此搜尋設定沒有來源 ${unknown.join("、")}。`);
+    }
+    const disabled = selection.unavailable.map(({ id }) => id);
     throw new Error(
       `搜尋來源 ${disabled.join("、")} 已停用。請先調整來源開關。`,
     );
   }
-  if (!selectedSourceIds.length) throw new Error("此搜尋設定沒有啟用的來源。");
+  if (selection.kind !== "selected") {
+    throw new Error("此搜尋設定沒有啟用的來源。");
+  }
+  const prepared = prepareSearchRequest(window, selection.sources);
+  const selectedSourceIds = prepared.sources.map(({ id }) => id);
   if (selectedSourceIds.includes("chinatimes-news")) {
-    validateChinaTimesWindow(window);
     if (process.env.FNA_KEY === undefined) {
       try {
         loadEnvFile(".env");
@@ -116,9 +125,6 @@ async function main(argv: string[]) {
   if (endpoint !== undefined && profileName !== "media") {
     throw new Error("--site-search-endpoint 須搭配媒體搜尋設定。");
   }
-  const configured = new Set(
-    uniqueMediaKeywords().map(({ keyword }) => keyword),
-  );
   for (const { id, option } of fallbackSources) {
     const keywords = values[option];
     if (!keywords) continue;
@@ -126,17 +132,20 @@ async function main(argv: string[]) {
       throw new Error(
         `--${option} 須搭配 ${id} 來源及 --site-search-endpoint。`,
       );
-    if (keywords.some((keyword) => !configured.has(keyword)))
+    if (!keywords.every(isConfiguredMediaKeyword))
       throw new Error("補查關鍵字須來自媒體搜尋設定。");
   }
   const siteSearch =
     endpoint === undefined ? undefined : createEndpointSiteSearch(endpoint);
-  const sources = siteSearch
-    ? createMediaSources(siteSearch, {
-        ctee: values["ctee-fallback-keyword"],
-        businessToday: values["businesstoday-fallback-keyword"],
-      })
-    : activeSources;
+  let sources = prepared.sources;
+  if (siteSearch) {
+    const configured = createMediaSources(siteSearch, {
+      ctee: values["ctee-fallback-keyword"],
+      businessToday: values["businesstoday-fallback-keyword"],
+    });
+    const byId = new Map(configured.map((source) => [source.id, source]));
+    sources = sources.map((source) => byId.get(source.id) ?? source);
+  }
   const sourceDirectory =
     selectedSourceIds.length === enabledIds.length
       ? ""
@@ -153,15 +162,14 @@ async function main(argv: string[]) {
   mkdirSync(directory, { recursive: true });
   mkdirSync(dataDirectory, { recursive: true });
   const runs = openSearchRuns(dataDirectory, {
-    sources,
     origin: "cli",
     logProgress: console.log,
   });
   try {
-    const { completion } = runs.submit(window, {
-      sourceIds: selectedSourceIds,
-      exportDirectory: directory,
-    });
+    const { completion } = runs.submitPrepared(
+      { ...prepared, sources },
+      { exportDirectory: directory },
+    );
     const results = await completion;
     const status = results.status === "complete" ? "完成" : "部分完成";
     console.log(

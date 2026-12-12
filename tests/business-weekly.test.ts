@@ -107,9 +107,10 @@ test("collects body-text hits across pages and retains each keyword and the incl
     "finance",
   ]);
   assert.equal(hits[0]?.dateBasis.raw, "2026.12.03");
-  assert.ok(
-    progress.includes("關鍵字 1/2「遺產稅」，第 1 頁讀到 2 筆，累計 2 筆。"),
-  );
+  assert.deepEqual(progress.slice(1, 3), [
+    "關鍵字 1/2「遺產稅」，讀取第 1 頁。",
+    "關鍵字 1/2「遺產稅」，第 1 頁讀到 2 筆。",
+  ]);
   assert.ok(
     progress.some((message) =>
       /^關鍵字「遺產稅」完成，時間窗內收錄 \d+ 筆。$/.test(message),

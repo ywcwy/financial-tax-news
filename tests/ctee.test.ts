@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { searchWindow } from "../src/search.ts";
 import { createCteeSource } from "../src/tools/media-search/ctee.ts";
-import type { SearchEvidence } from "../src/tools/search-tool.ts";
+import type {
+  SearchEvidence,
+  SearchProgress,
+} from "../src/tools/search-tool.ts";
 
 const window = searchWindow("2026-12-02", "2026-12-08", "Asia/Taipei");
 const robots = readFileSync(
@@ -28,7 +31,10 @@ function article(date: string, title: string) {
     <h1>${title}</h1>`;
 }
 
-async function search(options: Parameters<typeof createCteeSource>[0]) {
+async function search(
+  options: Parameters<typeof createCteeSource>[0],
+  progress?: SearchProgress,
+) {
   const evidence: SearchEvidence[] = [];
   const outcome = await createCteeSource({
     topics,
@@ -36,7 +42,7 @@ async function search(options: Parameters<typeof createCteeSource>[0]) {
     ...options,
   })
     .createTool()
-    .search(window, (entry) => evidence.push(entry));
+    .search(window, (entry) => evidence.push(entry), progress);
   const keywordSearches = evidence.flatMap((entry) =>
     "search" in entry && entry.search ? [entry.search] : [],
   );
@@ -127,19 +133,21 @@ test("rechecks robots after the captured station 403 and confirms only allowed o
 
 test("follows published HTML pagination and preserves confirmed results when continuation fails", async () => {
   const requests: string[] = [];
-  const result = await search({
-    topics: [
-      { id: "tax", name: "稅務", keywords: ["所得稅", "贈與稅", "所得稅"] },
-    ],
-    request: async (input) => {
-      const url = new URL(String(input));
-      const path = decodeURIComponent(url.pathname) + url.search;
-      requests.push(path);
-      switch (path) {
-        case "/robots.txt":
-          return new Response(robots);
-        case "/search/所得稅":
-          return new Response(`<main><section aria-label="搜尋結果">
+  const progress: string[] = [];
+  const result = await search(
+    {
+      topics: [
+        { id: "tax", name: "稅務", keywords: ["所得稅", "贈與稅", "所得稅"] },
+      ],
+      request: async (input) => {
+        const url = new URL(String(input));
+        const path = decodeURIComponent(url.pathname) + url.search;
+        requests.push(path);
+        switch (path) {
+          case "/robots.txt":
+            return new Response(robots);
+          case "/search/所得稅":
+            return new Response(`<main><section aria-label="搜尋結果">
             <article>
               <h2><a href="${startArticle}">起日報導</a></h2>
               <time itemprop="datePublished" datetime="2026-12-02T01:00:00+08:00"></time>
@@ -150,16 +158,25 @@ test("follows published HTML pagination and preserves confirmed results when con
             </article>
             <a rel="next" href="?page=2">下一頁</a>
           </section></main>`);
-        case "/search/所得稅?page=2":
-          return new Response(denied, { status: 403 });
-        case "/search/贈與稅":
-          return new Response("<main><p>查無搜尋結果</p></main>");
-        default:
-          assert.fail(`unexpected request: ${url}`);
-      }
+          case "/search/所得稅?page=2":
+            return new Response(denied, { status: 403 });
+          case "/search/贈與稅":
+            return new Response("<main><p>查無搜尋結果</p></main>");
+          default:
+            assert.fail(`unexpected request: ${url}`);
+        }
+      },
     },
-  });
+    (message) => progress.push(message),
+  );
 
+  assert.deepEqual(progress, [
+    "關鍵字 1/2「所得稅」，讀取第 1 頁。",
+    "關鍵字 1/2「所得稅」，第 1 頁讀到 2 筆。",
+    "關鍵字 1/2「所得稅」，讀取第 2 頁。",
+    "關鍵字 2/2「贈與稅」，讀取第 1 頁。",
+    "關鍵字 2/2「贈與稅」，第 1 頁讀到 0 筆。",
+  ]);
   assert.deepEqual(requests, [
     "/robots.txt",
     "/search/所得稅",

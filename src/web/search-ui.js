@@ -7,8 +7,8 @@ const selectAllSources = byId("select-all-sources");
 const clearSources = byId("clear-sources");
 const keywordFilter = byId("keyword-filter");
 const topicSelect = byId("topic");
-const resultSource = byId("result-source");
 const draftKey = "financial-tax-news-search";
+const runPollIntervalMs = 3000;
 const runPath = (id) => "/search-runs/" + encodeURIComponent(id);
 const runLink = (id) => "?run=" + encodeURIComponent(id);
 const statusLabels = new Map([
@@ -41,7 +41,6 @@ let selectedKeywords = new Set();
 let runId;
 let runVersion = 0;
 let pollTimer;
-let articles = [];
 let historyRuns = [];
 const expandedSources = new Set();
 
@@ -115,6 +114,12 @@ function checkChoice(text, value, className) {
   return { label, input };
 }
 
+function sourceLabel({ label, name, publisher, section }) {
+  return (
+    label ?? [publisher?.name ?? name, section].filter(Boolean).join(" · ")
+  );
+}
+
 function renderSources(draft) {
   const selected = new Set(draft.sourceIds ?? []);
   for (const [kind, title] of [
@@ -126,11 +131,8 @@ function renderSources(draft) {
     for (const source of options.sources.filter(
       (entry) => entry.kind === kind,
     )) {
-      const labelText = [source.name, source.section]
-        .filter(Boolean)
-        .join(" · ");
       const { label, input } = checkChoice(
-        labelText,
+        sourceLabel(source),
         source.id,
         "source-choice",
       );
@@ -260,7 +262,33 @@ function partialSourceDetails(run, source, status, index) {
   return panel;
 }
 
+function displayProgressLog(messages = []) {
+  const panel = byId("search-log");
+  const lines = byId("search-log-lines");
+  const text = messages.join("\n");
+  panel.hidden = !text;
+  if (text === lines.textContent) return;
+
+  const followLatest =
+    lines.scrollHeight - lines.clientHeight - lines.scrollTop <= 2;
+  lines.textContent = text;
+  if (followLatest) lines.scrollTop = lines.scrollHeight;
+}
+
+function showLastSearchNote(run) {
+  if (
+    !run.progressLog?.length ||
+    !["complete", "partial"].includes(run.status)
+  ) {
+    return;
+  }
+  const sources = run.sources.map(sourceLabel).join("、");
+  byId("last-search-text").textContent = `上次搜尋（${sources}）已結束，請至`;
+  byId("last-search-note").hidden = false;
+}
+
 function displayRun(run) {
+  displayProgressLog(run.progressLog);
   byId("run-detail").hidden = false;
   const reason = stopLabels.get(run.stopReason) ?? run.stopReason;
   byId("run-message").textContent = !run.sources.length
@@ -297,12 +325,8 @@ function displayRun(run) {
   if (focusedId) byId(focusedId)?.focus({ preventScroll: true });
 }
 
-function drawArticles() {
-  const filtered = articles.filter(
-    ({ source }) => !resultSource.value || source?.id === resultSource.value,
-  );
-  byId("result-count").textContent = filtered.length + " 筆";
-  const rows = filtered.map((article) => {
+function drawArticles(articles) {
+  const rows = articles.map((article) => {
     const row = element("article", undefined, "article");
     const title = element("h3");
     title.append(trustedLink(article.url, article.title));
@@ -336,25 +360,10 @@ function drawArticles() {
 }
 
 function displayResults(run, results) {
-  articles = results.items;
   const sources = new Map(run.sources.map(({ id, name }) => [id, name]));
-  for (const { source } of articles)
+  for (const { source } of results.items)
     if (source) sources.set(source.id, source.name);
-  resultSource.replaceChildren(new Option("全部來源", ""));
-  for (const [id, name] of sources) resultSource.add(new Option(name, id));
-  drawArticles();
-
-  const downloads = byId("downloads");
-  downloads.replaceChildren();
-  for (const [available, file, label] of [
-    [run.downloads.markdown, "search-report.md", "下載 Markdown"],
-    [run.downloads.json, "search-results.json", "下載 JSON"],
-  ]) {
-    if (!available) continue;
-    const anchor = element("a", label);
-    anchor.href = runPath(run.runId) + "/" + file;
-    downloads.append(anchor);
-  }
+  drawArticles(results.items);
 
   const followUp = byId("follow-up");
   followUp.hidden = !results.followUps.length;
@@ -382,6 +391,9 @@ function displayResults(run, results) {
   )) {
     button.hidden = !followUpSources.has(button.dataset.followUpSource);
   }
+  const count = byId("result-count");
+  count.textContent = results.items.length + " 筆";
+  count.hidden = false;
   byId("results").hidden = false;
 }
 
@@ -454,20 +466,27 @@ async function loadRun(id, version, refreshHistory = false) {
     if (version !== runVersion) return;
     displayRun(run);
     if (run.active) {
-      pollTimer = setTimeout(() => void loadRun(id, version, true), 1200);
+      pollTimer = setTimeout(
+        () => void loadRun(id, version, true),
+        runPollIntervalMs,
+      );
       return;
     }
     if (run.downloads.json) {
       const results = await request(runPath(id) + "/results");
       if (version !== runVersion) return;
       displayResults(run, results);
+      showLastSearchNote(run);
     }
     if (refreshHistory) void loadHistory().catch(showHistoryError);
   } catch (error) {
     if (version === runVersion) {
       byId("run-message").textContent = error.message;
       if (refreshHistory) {
-        pollTimer = setTimeout(() => void loadRun(id, version, true), 2400);
+        pollTimer = setTimeout(
+          () => void loadRun(id, version, true),
+          runPollIntervalMs,
+        );
       }
     }
   }
@@ -478,6 +497,8 @@ function selectRun(id, navigation = "push") {
   expandedSources.clear();
   const version = ++runVersion;
   runId = id || undefined;
+  displayProgressLog();
+  byId("last-search-note").hidden = true;
   if (navigation === "push" && location.search !== (id ? runLink(id) : "")) {
     history.pushState({}, "", id ? runLink(id) : location.pathname);
   }
@@ -491,6 +512,7 @@ function selectRun(id, navigation = "push") {
   }
   historySelect.value = id ?? "";
   byId("results").hidden = true;
+  byId("result-count").hidden = true;
   byId("run-detail").hidden = true;
   byId("run-message").textContent = id
     ? "載入搜尋執行…"
@@ -506,7 +528,11 @@ selectAllSources.addEventListener("click", () => setSources(true));
 clearSources.addEventListener("click", () => setSources(false));
 topicSelect.addEventListener("change", renderKeywords);
 keywordFilter.addEventListener("input", renderKeywords);
-resultSource.addEventListener("change", drawArticles);
+byId("last-search-link").addEventListener("click", (event) => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  byId("results").focus();
+});
 historySelect.addEventListener("change", () => selectRun(historySelect.value));
 historySource.addEventListener("change", () => {
   const runs = renderHistory();

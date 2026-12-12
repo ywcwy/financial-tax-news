@@ -12,6 +12,7 @@ import {
 import { searchWindow } from "../src/search.ts";
 import { runSearch } from "../src/tools/paginated-listing/scan.ts";
 import { openSearchRuns } from "../src/search-runs.ts";
+import { createChinaTimesSource } from "../src/tools/media-search/chinatimes.ts";
 import { paginatedListingTool } from "../src/tools/paginated-listing/index.ts";
 
 const window = searchWindow("2026-12-02", "2026-12-08", "Asia/Taipei");
@@ -267,4 +268,18 @@ test("leaves an undated item pending even when another row crosses the start", a
 test("rejects impossible or reversed dates", () => {
   assert.throws(() => searchWindow("2026-02-30", "2026-03-01", "Asia/Taipei"));
   assert.throws(() => searchWindow("2026-12-08", "2026-12-02", "Asia/Taipei"));
+});
+
+test("rejects an overlong China Times request before recording a search run", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-source-window-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const source = createChinaTimesSource();
+  const createTool = t.mock.method(source, "createTool");
+  const runs = openSearchRuns(directory, { sources: [source] });
+  t.after(() => runs.close());
+
+  const tooLong = searchWindow("2026-12-02", "2026-12-09", "Asia/Taipei");
+  assert.throws(() => runs.submit(tooLong), /最多七天/);
+  assert.equal(createTool.mock.callCount(), 0);
+  assert.deepEqual(runs.listRuns(), []);
 });

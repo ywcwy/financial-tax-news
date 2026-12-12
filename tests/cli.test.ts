@@ -166,7 +166,7 @@ test("searches all nine sources by default and accepts one or more explicit sour
     assert.equal(result.status, 2, result.stderr);
     assert.match(
       result.stdout,
-      /開始搜尋 2026-12-02 至 2026-12-08[\s\S]*讀取第 1 頁[\s\S]*搜尋來源部分完成[\s\S]*輸出已產生/,
+      /開始搜尋 2026-12-02 至 2026-12-08[\s\S]*讀取第 1 頁[\s\S]*搜尋來源部分完成[\s\S]*搜尋已結束，共\d+ 筆結果，\d+ 項待補查。/,
     );
     const output = JSON.parse(
       readFileSync(join(outputDirectory, "search-results.json"), "utf8"),
@@ -346,6 +346,20 @@ for (const partial of [false, true]) {
     ];
     assert.equal(keywords.length, 57);
     for (const { id, name, host } of sources) {
+      const logs = result.stdout
+        .split("\n")
+        .filter((line) => line.includes(` ${id}] 關鍵字 `))
+        .map((line) => line.split("] ").at(-1));
+      assert.ok(
+        logs.some((message, index) => {
+          const start = message?.match(
+            /^(關鍵字 \d+\/57「.+」)，讀取(第 \d+ 頁)。$/,
+          );
+          if (!start) return false;
+          return logs[index + 1]?.startsWith(`${start[1]}，${start[2]}讀到 `);
+        }),
+        `Missing paired page progress for ${id}`,
+      );
       const outage =
         partial && ["business-weekly-news", "businesstoday-news"].includes(id);
       const station = output.keywordSearches.filter(

@@ -1,3 +1,4 @@
+import { keywordPageProgress, type PageProgress } from "./keyword-progress.ts";
 import { uniqueMediaKeywords } from "../../media-search-settings.ts";
 import {
   isDate,
@@ -198,6 +199,7 @@ async function searchKeyword(
   window: SearchWindow,
   keyword: Keyword,
   record: RecordEvidence,
+  pageProgress: PageProgress,
 ) {
   const query = queryFor(keyword.keyword, window);
   const matchesKeyword = keywordMatcher(keyword.keyword);
@@ -229,6 +231,7 @@ async function searchKeyword(
       overlap: 0,
     };
     pages.push(page);
+    pageProgress(page.page);
     let body;
     try {
       body = await readFreeNewsPage(request, key, page, offset);
@@ -247,6 +250,7 @@ async function searchKeyword(
     }
     page.reportedTotal = body.total;
     page.matchedElements = body.results.length;
+    pageProgress(page.page, page.matchedElements);
     page.unmatchedKeywordRows = 0;
     const items: SearchItem[] = [];
     for (const [index, row] of body.results.entries()) {
@@ -342,6 +346,7 @@ export function createChinaTimesSource(): SourceDefinition {
   return {
     id: "chinatimes-news",
     publisher: { kind: "media", name: siteName },
+    validateWindow: validateChinaTimesWindow,
     createTool: (topics) => ({
       target: {
         name: "中時新聞網（涵蓋範圍為 Free News API 索引）",
@@ -370,15 +375,18 @@ export function createChinaTimesSource(): SourceDefinition {
             });
             continue;
           }
-          progress?.(
-            `關鍵字 ${index + 1}/${keywords.length}「${keyword.keyword}」。`,
-          );
           const result = await searchKeyword(
             request,
             key,
             window,
             keyword,
             record,
+            keywordPageProgress(
+              progress,
+              keyword.keyword,
+              index,
+              keywords.length,
+            ),
           );
           partial ||= result.partial;
           if (result.history) {

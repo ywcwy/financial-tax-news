@@ -640,6 +640,31 @@ test("serves the browser workspace and its configured sources and keywords", asy
     const html = await home.text();
     assert.match(html, /<title>財稅情豹員<\/title>/);
     assert.match(html, /src="\/tax-leopard\.png"/);
+    assert.match(
+      html,
+      /id="submit-search"[\s\S]*<\/form>\s*<p\s+id="last-search-note"[\s\S]*href="#results">搜尋結果<\/a>[\s\S]*<\/p>\s*<section id="search-log"/,
+    );
+    assert.match(html, /id="results"\s+aria-label="搜尋結果"\s+tabindex="-1"/);
+    assert.match(
+      html,
+      /<h2 id="run-title">\s*搜尋執行結果 <span id="result-count"/,
+    );
+    assert.match(html, /<select id="history-source"/);
+    assert.doesNotMatch(html, /result-source|所選執行的結果/);
+    assert.doesNotMatch(html, /id="downloads"/);
+    const script = await fetch(`${base}/search-ui.js`);
+    assert.equal(script.status, 200);
+    const javascript = await script.text();
+    assert.doesNotMatch(javascript, /下載 Markdown|下載 JSON/);
+    assert.match(javascript, /const runPollIntervalMs = 3000;/);
+    assert.equal(
+      [
+        ...javascript.matchAll(
+          /setTimeout\(\s*\(\) => void loadRun\(id, version, true\),\s*runPollIntervalMs/g,
+        ),
+      ].length,
+      2,
+    );
     const photo = await fetch(`${base}/tax-leopard.png`);
     assert.equal(photo.status, 200);
     assert.equal(photo.headers.get("Content-Type"), "image/png");
@@ -687,8 +712,9 @@ test("submits one mixed run with only selected media keywords and links a busy c
   });
   const server = createSearchServer(directory, [
     {
-      id: "official",
-      publisher: { name: "財政部", kind: "government" },
+      id: "sfb-news",
+      publisher: { name: "證券期貨局", kind: "government" },
+      section: "新聞稿",
       createTool: () => ({
         target: source,
         async search(window) {
@@ -703,10 +729,11 @@ test("submits one mixed run with only selected media keywords and links a busy c
       publisher: { name: "Example News", kind: "media" },
       createTool: (topics) => ({
         target: source,
-        async search(_window, record) {
+        async search(_window, record, progress) {
           for (const keyword of new Set(
             topics?.flatMap((topic) => topic.keywords),
           )) {
+            progress?.(`關鍵字 1/1「${keyword}」，第 1 頁讀到 0 筆。`);
             record({
               items: [],
               followUps: [
@@ -727,6 +754,11 @@ test("submits one mixed run with only selected media keywords and links a busy c
   ]);
   try {
     const base = await listen(server);
+    const { sources: options } = await (
+      await fetch(base + "/search-options")
+    ).json();
+    assert.equal(options[0].label, "證券期貨局 · 新聞稿");
+    assert.equal(options[1].label, "Example News");
     const submit = (body: object) =>
       fetch(`${base}/search-runs`, {
         method: "POST",
@@ -737,12 +769,12 @@ test("submits one mixed run with only selected media keywords and links a busy c
       { sourceIds: ["unknown"] },
       { sourceIds: ["media"] },
       { sourceIds: ["media"], keywords: ["自訂關鍵字"] },
-      { sourceIds: ["official"], start: "2026-02-30" },
+      { sourceIds: ["sfb-news"], start: "2026-02-30" },
     ]) {
       assert.equal((await submit(condition)).status, 400);
     }
     const accepted = await submit({
-      sourceIds: ["official", "media"],
+      sourceIds: ["sfb-news", "media"],
       keywords: ["遺產稅"],
     });
     assert.equal(accepted.status, 202);
@@ -752,13 +784,19 @@ test("submits one mixed run with only selected media keywords and links a busy c
     const [listed] = await (await fetch(`${base}/search-runs`)).json();
     assert.deepEqual(
       listed.sources.map(({ id }: { id: string }) => id),
-      ["official", "media"],
+      ["sfb-news", "media"],
     );
     assert.deepEqual(
       refreshed.sources.map(({ status }: { status: string }) => status),
       ["running", "pending"],
     );
-    const busy = await submit({ sourceIds: ["official"] });
+    assert.deepEqual(refreshed.progressLog, [
+      "開始搜尋 2026-12-02 至 2026-12-08，共 2 個來源。",
+      "搜尋中…",
+      "[1/2 證券期貨局 · 新聞稿] 開始搜尋 Test source。",
+    ]);
+    assert.equal("progressLog" in listed, false);
+    const busy = await submit({ sourceIds: ["sfb-news"] });
     assert.equal(busy.status, 409);
     assert.equal(busy.headers.get("Location"), path);
     assert.equal((await busy.json()).activeRunId, refreshed.runId);
@@ -772,8 +810,85 @@ test("submits one mixed run with only selected media keywords and links a busy c
       ["遺產稅"],
     );
     assert.equal(result.followUps[0].detail, "補查媒體涵蓋範圍");
+    const finished = await (await fetch(base + path)).json();
+    assert.equal(finished.active, false);
+    assert.deepEqual(finished.progressLog.slice(-3), [
+      "[2/2 Example News] 關鍵字 1/1「遺產稅」，第 1 頁讀到 0 筆。",
+      "[2/2 Example News] 搜尋來源部分完成。",
+      "搜尋已結束，共0 筆結果，1 項待補查。",
+    ]);
   } finally {
     release();
+    await stop(server);
+  }
+});
+
+test("keeps only recent progress for the latest HTTP run and reports failures safely", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-progress-log-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "error", () => {});
+  let attempts = 0;
+  const server = createSearchServer(
+    directory,
+    [
+      {
+        id: "official",
+        publisher: { name: "財政部", kind: "government" },
+        createTool: () => ({
+          target: source,
+          async search(_window, _record, progress) {
+            if (++attempts === 1) {
+              for (let page = 1; page <= 205; page++) {
+                progress?.(`讀取第 ${page} 頁。`);
+              }
+              throw new Error("internal failure detail");
+            }
+            return { status: "complete", stopReason: "end_of_listing" };
+          },
+        }),
+      },
+    ],
+    { outputDirectory: join(directory, "output") },
+  );
+  try {
+    const base = await listen(server);
+    const submit = async () => {
+      const response = await fetch(base + "/search-runs", {
+        method: "POST",
+        body: JSON.stringify(window),
+      });
+      assert.equal(response.status, 202);
+      const path = response.headers.get("Location");
+      assert.ok(path);
+      return base + path;
+    };
+
+    const failedUrl = await submit();
+    const failed = await (await fetch(failedUrl)).json();
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.active, false);
+    assert.equal(failed.progressLog.length, 200);
+    assert.equal(failed.progressLog[0], "[1/1 財政部] 讀取第 7 頁。");
+    assert.equal(failed.progressLog.at(-1), "搜尋已結束（失敗）。");
+    assert.doesNotMatch(
+      failed.progressLog.join("\n"),
+      /internal failure detail/,
+    );
+
+    const nextUrl = await submit();
+    const next = await (await fetch(nextUrl)).json();
+    assert.equal(next.status, "complete");
+    assert.deepEqual(next.progressLog, [
+      "開始搜尋 2026-12-02 至 2026-12-08，共 1 個來源。",
+      "搜尋中…",
+      "[1/1 財政部] 開始搜尋 Test source。",
+      "[1/1 財政部] 搜尋來源完成。",
+      "搜尋已結束，共0 筆結果，0 項待補查。",
+    ]);
+    const previous = await (await fetch(failedUrl)).json();
+    assert.deepEqual(previous.progressLog, []);
+  } finally {
     await stop(server);
   }
 });
@@ -997,7 +1112,9 @@ test("uses the loaded source override and enforces the China Times window and ke
       else process.env[key] = value;
     }
   });
-  const server = createSearchServer(directory);
+  const server = createSearchServer(directory, undefined, {
+    outputDirectory: join(directory, "output"),
+  });
   try {
     const base = await listen(server);
     const { sources }: { sources: { id: string; enabled: boolean }[] } = await (
@@ -1018,9 +1135,16 @@ test("uses the loaded source override and enforces the China Times window and ke
     assert.equal(disabled.status, 400);
     assert.match((await disabled.json()).error, /已停用/);
     const media = { sourceIds: ["chinatimes-news"], keywords: ["遺產稅"] };
+    const missingKeywords = await submit({ ...media, keywords: [] });
+    assert.equal(missingKeywords.status, 400);
+    assert.match((await missingKeywords.json()).error, /至少一個關鍵字/);
+    const unknownKeyword = await submit({ ...media, keywords: [""] });
+    assert.equal(unknownKeyword.status, 400);
+    assert.match((await unknownKeyword.json()).error, /須來自媒體搜尋設定/);
     const tooLong = await submit({ ...media, end: "2026-12-09" });
     assert.equal(tooLong.status, 400);
     assert.match((await tooLong.json()).error, /最多七天/);
+    assert.deepEqual(await (await fetch(`${base}/search-runs`)).json(), []);
     const accepted = await submit(media);
     assert.equal(accepted.status, 202);
     const path = accepted.headers.get("Location");

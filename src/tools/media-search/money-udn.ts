@@ -1,3 +1,4 @@
+import { keywordPageProgress } from "./keyword-progress.ts";
 import { load } from "cheerio";
 import {
   dateFromRoc,
@@ -13,7 +14,10 @@ import {
   type MediaSearchTopic,
 } from "../../media-search-settings.ts";
 import { readRobots, robotsAllows, robotsAllowsInScope } from "../robots.ts";
-import { verifySiteSearchArticles } from "./article-fallback.ts";
+import {
+  reconcileArticleFallback,
+  verifySiteSearchArticles,
+} from "./article-fallback.ts";
 import { mediaArticleUrl, pacedFetch, readMediaPage } from "./media-request.ts";
 import type { SiteSearchTool } from "../site-search.ts";
 import type {
@@ -227,16 +231,9 @@ function makeFollowUp(
   };
 }
 
-function pendingFollowUps(
-  entry: PendingKeyword,
-  verifiedIdentities?: ReadonlySet<string>,
-): FollowUp[] {
-  const unresolved = (entry.articleIssues ?? []).filter(
-    ({ missingDateIdentity }) =>
-      !missingDateIdentity || !verifiedIdentities?.has(missingDateIdentity),
-  );
+function pendingFollowUps(entry: PendingKeyword): FollowUp[] {
   return [
-    ...unresolved.map(({ followUp }) => followUp),
+    ...(entry.articleIssues ?? []).map(({ followUp }) => followUp),
     ...(entry.coverageIssue ? [entry.coverageIssue] : []),
   ];
 }
@@ -322,6 +319,12 @@ export function createMoneyUdnSearchTool({
       const pending: PendingKeyword[] = [];
       const failures: string[] = [];
       for (const [index, { keyword, topicIds }] of keywords.entries()) {
+        const pageProgress = keywordPageProgress(
+          progress,
+          keyword,
+          index,
+          keywords.length,
+        );
         const unrestrictedUrl = new URL(
           encodeURIComponent(keyword),
           MONEY_UDN_SEARCH_URL,
@@ -402,9 +405,6 @@ export function createMoneyUdnSearchTool({
           let dateOrderChanged = false;
 
           for (let page = 1; page <= MAX_SEARCH_PAGES; page++) {
-            progress?.(
-              `關鍵字 ${index + 1}/${keywords.length}「${keyword}」，讀取第 ${page} 頁。`,
-            );
             const url = new URL(queryUrl);
             if (page > 1) url.pathname += `/${page}`;
             if (robots === undefined || !robotsAllows(robots, url, userAgent)) {
@@ -413,6 +413,7 @@ export function createMoneyUdnSearchTool({
               blockedUrl = url.href;
               break;
             }
+            pageProgress(page);
             try {
               const { response, text, diagnostic } = await readMediaPage(
                 sendRequest,
@@ -497,9 +498,7 @@ export function createMoneyUdnSearchTool({
                 break;
               }
 
-              progress?.(
-                `關鍵字 ${index + 1}/${keywords.length}「${keyword}」，第 ${page} 頁讀到 ${parsed.articles.length} 筆。`,
-              );
+              pageProgress(page, parsed.matchedElements);
               const pageUrls = parsed.articles.map(({ url: articleUrl }) =>
                 articleKey(articleUrl),
               );
@@ -792,32 +791,38 @@ export function createMoneyUdnSearchTool({
       const [entry] = pending;
       if (fallback.kind === "keyword" && entry) {
         const { keyword, topicIds, reason } = entry;
-        const items = fallback.articles
-          .filter(({ url }) => !entry.confirmedUrls?.has(articleKey(url)))
-          .map((article) =>
-            resultItem(
-              { ...article, sourceUrl: article.url },
-              keyword,
-              topicIds,
-              "site_search",
-              fallback.query,
-              article.url,
-              reason,
+        const { articles, followUps, collectionMethod } =
+          reconcileArticleFallback(fallback, {
+            keyword,
+            identity: articleKey,
+            listing: { confirmedIdentities: entry.confirmedUrls },
+            articleIssues: entry.articleIssues?.map(
+              ({ missingDateIdentity, followUp }) => [
+                missingDateIdentity,
+                followUp,
+              ],
             ),
-          );
+          });
+        if (entry.coverageIssue) followUps.push(entry.coverageIssue);
+        const items = articles.map((article) =>
+          resultItem(
+            { ...article, sourceUrl: article.url },
+            keyword,
+            topicIds,
+            "site_search",
+            fallback.query,
+            article.url,
+            reason,
+          ),
+        );
         save(
           keywordEvidence(
             keyword,
             topicIds,
-            fallback.attempted ? "site_search" : "not_run",
+            collectionMethod,
             fallback.query,
             items,
-            [
-              ...fallback.issues.map(({ detail, ...options }) =>
-                makeFollowUp(keyword, detail, options),
-              ),
-              ...pendingFollowUps(entry, fallback.verifiedIdentities),
-            ],
+            followUps,
             reason,
           ),
         );

@@ -65,6 +65,7 @@ function run(
   return {
     output: JSON.parse(json) as ReturnType<typeof buildResults>,
     markdown,
+    stdout: result.stdout,
     requests: JSON.parse(
       readFileSync(join(directory, "requests.json"), "utf8"),
     ) as Record<string, string>[],
@@ -72,7 +73,7 @@ function run(
 }
 
 test("searches all China Times keywords and verifies results in the inclusive Taipei window", (t) => {
-  const { output, markdown, requests } = run(t, "complete", 0);
+  const { output, markdown, requests, stdout } = run(t, "complete", 0);
   assert.equal(output.window.timeZone, "Asia/Taipei");
   assert.equal(output.sources.length, 1);
   assert.equal(output.sources[0]?.id, "chinatimes-news");
@@ -80,6 +81,10 @@ test("searches all China Times keywords and verifies results in the inclusive Ta
   assert.deepEqual(output.followUps, []);
   assert.equal(output.completedKeywords.length, 57);
   assert.equal(requests.length, 58);
+  assert.match(stdout, /關鍵字 \d+\/57「所得稅」，讀取第 1 頁。/);
+  assert.match(stdout, /關鍵字 \d+\/57「所得稅」，第 1 頁讀到 4 筆。/);
+  assert.match(stdout, /關鍵字 \d+\/57「所得稅」，讀取第 2 頁。/);
+  assert.match(stdout, /關鍵字 \d+\/57「所得稅」，第 2 頁讀到 2 筆。/);
   assert.equal(new Set(requests.map(({ q }) => q)).size, 57);
   assert.ok(
     requests.every(

@@ -1,3 +1,4 @@
+import { keywordPageProgress } from "./keyword-progress.ts";
 import { load } from "cheerio";
 import {
   mediaSearchTopics,
@@ -17,7 +18,10 @@ import {
   cteeArticleId as articleIdentity,
   cteeOrigin as origin,
 } from "./article-identities.ts";
-import { verifySiteSearchArticles } from "./article-fallback.ts";
+import {
+  reconcileArticleFallback,
+  verifySiteSearchArticles,
+} from "./article-fallback.ts";
 import {
   mediaErrorMessage,
   pacedFetch,
@@ -146,6 +150,7 @@ function parseListing(html: string, url: URL) {
     );
   return {
     articles,
+    rowCount: rows.length,
     unrecognizedRows,
     next:
       next?.origin === origin &&
@@ -216,7 +221,12 @@ export function createCteeSource({
           const url = new URL(
             `${searchRoot.href}${encodeURIComponent(keyword)}`,
           );
-          progress?.(`關鍵字 ${index + 1}/${keywords.length}「${keyword}」。`);
+          const pageProgress = keywordPageProgress(
+            progress,
+            keyword,
+            index,
+            keywords.length,
+          );
           const items: SearchItem[] = [];
           const confirmedListingIds = new Set<string>();
           const unverifiedListingArticles = new Map<string, FollowUp>();
@@ -249,6 +259,8 @@ export function createCteeSource({
               break;
             }
             visited.add(current.href);
+            const pageNumber = visited.size;
+            pageProgress(pageNumber);
             collectionMethod = "station_search";
             diagnostic = { stage: "station_search", url: current.href };
             try {
@@ -275,6 +287,7 @@ export function createCteeSource({
                 reason = "站內搜尋回應網址不符。";
               } else {
                 const listing = parseListing(page.text, current);
+                pageProgress(pageNumber, listing.rowCount);
                 unrecognizedRows += listing.unrecognizedRows;
                 diagnostic.matchedElements = listing.articles.length;
                 for (const article of listing.articles) {
@@ -411,12 +424,15 @@ export function createCteeSource({
             query,
             reason,
           };
-          const items: SearchItem[] = fallback.articles
-            .filter(
-              ({ url }) =>
-                !confirmedListingIds.has(articleIdentity(new URL(url))!),
-            )
-            .map(({ title, url, date, rawDate }) => ({
+          const { articles, followUps, collectionMethod } =
+            reconcileArticleFallback(fallback, {
+              keyword,
+              identity: (url) => articleIdentity(new URL(url)),
+              listing: { confirmedIdentities: confirmedListingIds },
+              articleIssues: unverifiedListingArticles,
+            });
+          const items: SearchItem[] = articles.map(
+            ({ title, url, date, rawDate }) => ({
               title,
               url,
               publicationDate: date,
@@ -426,24 +442,15 @@ export function createCteeSource({
                 raw: rawDate,
                 sourceUrl: url,
               },
-            }));
-          const followUps: FollowUp[] = fallback.issues.map(
-            ({ detail, item, diagnostic }) => ({
-              ...followUp(keyword, detail, diagnostic),
-              item,
             }),
           );
-          for (const [identity, issue] of unverifiedListingArticles) {
-            if (!fallback.verifiedIdentities.has(identity))
-              followUps.push(issue);
-          }
           partial ||= followUps.length > 0;
           record({
             items,
             followUps,
             search: {
               ...match,
-              collectionMethod: fallback.attempted ? "site_search" : "not_run",
+              collectionMethod,
             },
           });
         }

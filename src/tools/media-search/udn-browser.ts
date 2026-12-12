@@ -1,5 +1,5 @@
 import { chromium } from "playwright";
-import type { SearchProgress } from "../search-tool.ts";
+import type { PageProgress } from "./keyword-progress.ts";
 
 export interface BrowserLoadResult {
   html: string;
@@ -15,7 +15,7 @@ export interface UdnBrowserSession {
   load(
     url: URL,
     startDate: string,
-    progress: SearchProgress | undefined,
+    batchProgress: PageProgress,
     allowsPath: (target: URL) => boolean,
   ): Promise<BrowserLoadResult>;
   close(): Promise<void>;
@@ -87,7 +87,7 @@ export async function openUdnBrowserSession(
   const browser = await chromium.launch({ headless: true });
 
   return {
-    async load(url, startDate, progress, allowsPath) {
+    async load(url, startDate, batchProgress, allowsPath) {
       const page = await browser.newPage({
         userAgent,
         serviceWorkers: "block",
@@ -182,7 +182,7 @@ export async function openUdnBrowserSession(
           }
 
           actions++;
-          progress?.(`瀏覽器第 ${actions} 次續載，已讀取 ${count} 筆。`);
+          batchProgress(actions);
           await wait();
           const more = page
             .locator("button, a, [role=button]")
@@ -217,6 +217,7 @@ export async function openUdnBrowserSession(
             .catch(() => false);
 
           const nextCount = await resultCount(page);
+          batchProgress(actions, Math.max(0, nextCount - count));
           if (increased || nextCount > count) {
             count = nextCount;
             stagnantActions = 0;
