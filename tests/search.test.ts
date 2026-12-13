@@ -118,7 +118,7 @@ test("exports verified zero counts and leaves an unexplained empty official list
 test("POSTs the pagination form, includes both boundary dates and stops after crossing the start", async () => {
   const requests: string[] = [];
   const source = createMofSource(async (url, init) => {
-    if (new URL(url).pathname === "/robots.txt")
+    if (new URL(String(url)).pathname === "/robots.txt")
       return new Response("User-agent: *\nDisallow: /");
     requests.push(init?.method ?? "");
     if (init?.method === "GET") {
@@ -171,7 +171,7 @@ for (const scenario of ["repeated_page", "read_failed"] as const) {
       events.push(milliseconds);
     });
     const source = createMofSource(async (url, init) => {
-      if (new URL(url).pathname === "/robots.txt")
+      if (new URL(String(url)).pathname === "/robots.txt")
         return new Response("User-agent: *\nDisallow: /");
       events.push(init?.method);
       if (init?.method === "GET" || scenario === "repeated_page") {
