@@ -368,7 +368,11 @@ function displayResults(run, results) {
   const sources = new Map(run.sources.map(({ id, name }) => [id, name]));
   for (const { source } of results.items)
     if (source) sources.set(source.id, source.name);
-  drawArticles(results.items);
+  const visibleArticles = results.items.filter(
+    (article) =>
+      article.publisher?.kind !== "government" || article.contentTags?.length,
+  );
+  drawArticles(visibleArticles);
 
   const followUp = byId("follow-up");
   followUp.hidden = !results.followUps.length;
@@ -397,7 +401,7 @@ function displayResults(run, results) {
     button.hidden = !followUpSources.has(button.dataset.followUpSource);
   }
   const count = byId("result-count");
-  count.textContent = results.items.length + " 筆";
+  count.textContent = visibleArticles.length + " 筆";
   count.hidden = false;
   byId("results").hidden = false;
 }
