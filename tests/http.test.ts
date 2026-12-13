@@ -1330,12 +1330,19 @@ test("groups a news batch across searches and reuses embeddings after a restart"
   const original = item("b", "遺產稅統計", day, "本月公布首批統計");
   let reporting = item("a", "統計報導", "2026-12-05");
   const correction = item("c", "統計更正", "2026-12-05");
+  let correctionDisallowed = false;
+  let correctionRequests = 0;
   const leadRequest: typeof fetch = async (url) => {
     const path = new URL(String(url)).pathname;
-    if (path === "/robots.txt") return new Response("User-agent: *\nDisallow:");
+    if (path === "/robots.txt") {
+      return new Response(
+        `User-agent: *\nDisallow: ${correctionDisallowed ? "/c" : ""}`,
+      );
+    }
+    if (path === "/c") correctionRequests++;
     if (path === "/a") {
       return new Response(
-        "<article><p>統計報導正文</p><p>第二段</p></article>",
+        "<article><header><p>記者署名</p></header><p>統計報導正文</p><p>第二段</p></article>",
       );
     }
     return new Response(null, { status: 503 });
@@ -1361,7 +1368,8 @@ test("groups a news batch across searches and reuses embeddings after a restart"
     },
     {
       id: "media",
-      readArticleLead: articleDescription(source.url, leadRequest),
+      createArticleLeadReader: () =>
+        articleDescription(source.url, leadRequest),
       publisher: { kind: "media", name: "Media" },
       createTool: () => ({
         target: source,
@@ -1464,12 +1472,22 @@ test("groups a news batch across searches and reuses embeddings after a restart"
     assert.equal(groups[0].articles[0].lead, "統計報導正文");
     assert.match(inputs[0], /統計報導正文/);
     assert.doesNotMatch(inputs[0], /第二段/);
+    correctionDisallowed = true;
+    const priorCorrectionRequests = correctionRequests;
     assert.equal(
       (await cluster(0.8)).groups[0].representative.url,
       reporting.url,
     );
+    assert.equal(correctionRequests, priorCorrectionRequests);
 
     await stop(server);
+    // Simulate a database created before publication descriptions were stored.
+    const legacy = new DatabaseSync(join(directory, "search.sqlite"));
+    try {
+      legacy.exec("ALTER TABLE publications DROP COLUMN description");
+    } finally {
+      legacy.close();
+    }
     server = createSearchServer(directory, sources, options);
     base = await listen(server);
     assert.equal((await cluster(0.1)).groups.length, 3);
@@ -1485,10 +1503,20 @@ test("groups a news batch across searches and reuses embeddings after a restart"
 
     await stop(server);
     server = createSearchServer(directory, sources, {
-      embeddings: { ...embeddings, model: "offline-v2" },
+      embeddings: {
+        model: "offline-v2",
+        async embed(text) {
+          await embeddings.embed(text);
+          if (text.includes("首批統計")) return [1, 0, 0];
+          if (text.includes("統計報導")) return [0.6, 0.6, Math.sqrt(0.28)];
+          return [0, 1, 0];
+        },
+      },
     });
     base = await listen(server);
-    assert.equal((await cluster(0.25)).model, "offline-v2");
+    const ambiguous = await cluster(0.41);
+    assert.equal(ambiguous.model, "offline-v2");
+    assert.equal(ambiguous.groups.length, 3);
     assert.equal(inputs.length, 8);
   } finally {
     await stop(server);

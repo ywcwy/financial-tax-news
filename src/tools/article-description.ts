@@ -14,10 +14,7 @@ export function articleDescription(
     const url = URL.parse(href);
     if (!url || url.origin !== origin || url.username || url.password) return;
     try {
-      rules ??= readRobots(origin, request, userAgent, 5_000).catch((error) => {
-        rules = undefined;
-        throw error;
-      });
+      rules ??= readRobots(origin, request, userAgent, 5_000);
       if (!robotsAllows(await rules, url, userAgent)) return;
       await waitBeforeRequest();
       const response = await request(url, {
@@ -25,7 +22,10 @@ export function articleDescription(
         redirect: "error",
         signal: AbortSignal.timeout(5_000),
       });
-      if (!response.ok) return;
+      if (!response.ok) {
+        rules = undefined;
+        return;
+      }
       const $ = load(await response.text());
       const summary = [
         $('meta[name="description"]').attr("content"),
@@ -37,6 +37,8 @@ export function articleDescription(
 
       for (const element of $(paragraphs)) {
         const paragraph = $(element);
+        if (paragraph.closest("header, footer, nav, aside, figure").length)
+          continue;
         paragraph.find("script, style").remove();
         paragraph.find("br").replaceWith("\uFDD0");
         const intro = paragraph
@@ -47,6 +49,7 @@ export function articleDescription(
         if (intro) return intro;
       }
     } catch {
+      rules = undefined;
       // Optional article text does not affect listing coverage.
       return undefined;
     }

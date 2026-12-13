@@ -281,7 +281,7 @@ export function createBusinessTodaySource({
 }: BusinessTodayOptions = {}): SourceDefinition {
   return {
     id: "businesstoday-news",
-    readArticleLead: articleDescription(searchRoot, request),
+    createArticleLeadReader: () => articleDescription(searchRoot, request),
     publisher: { kind: "media", name: "今週刊" },
     section: "站內搜尋",
     createTool: (selectedTopics = topics) => ({

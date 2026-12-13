@@ -347,7 +347,7 @@ async function searchKeyword(
 export function createChinaTimesSource(): SourceDefinition {
   return {
     id: "chinatimes-news",
-    readArticleLead: articleDescription(articleOrigin),
+    createArticleLeadReader: () => articleDescription(articleOrigin),
     publisher: { kind: "media", name: siteName },
     validateWindow: validateChinaTimesWindow,
     createTool: (topics) => ({

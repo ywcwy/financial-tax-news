@@ -562,7 +562,7 @@ export function createBusinessWeeklySource(
 ): SourceDefinition {
   return {
     id: "business-weekly-news",
-    readArticleLead: articleDescription(origin, options.request),
+    createArticleLeadReader: () => articleDescription(origin, options.request),
     publisher: { kind: "media", name: "商業周刊" },
     section: "站內搜尋",
     createTool: (topics = options.topics) => createTool({ ...options, topics }),

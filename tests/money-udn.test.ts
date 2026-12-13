@@ -962,6 +962,7 @@ test("parses captured Economic Daily search pages and keeps per-page response me
   assert.equal(pagination?.dateOrderChanged, true);
   assert.equal(pagination?.stopReason, "end_of_listing");
   assert.ok(result.items.length > 0);
+  assert.ok(result.items.every(({ description }) => description?.trim()));
   assert.ok(
     result.items.every(
       ({ publicationDate }) =>

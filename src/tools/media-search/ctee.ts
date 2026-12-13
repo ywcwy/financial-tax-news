@@ -189,7 +189,7 @@ export function createCteeSource({
 }: CteeOptions = {}): SourceDefinition {
   return {
     id: "ctee-news",
-    readArticleLead: articleDescription(origin, request),
+    createArticleLeadReader: () => articleDescription(origin, request),
     publisher: { kind: "media", name: "工商時報" },
     section: "站內搜尋",
     createTool: (selectedTopics = topics) => ({

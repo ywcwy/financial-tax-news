@@ -895,11 +895,12 @@ function queryForBulkFallback(keywordCount: number): string {
 export function createUdnSource(options: UdnOptions = {}): SourceDefinition {
   return {
     id: "udn-news",
-    readArticleLead: articleDescription(
-      UDN_SEARCH_URL,
-      options.request,
-      ".article-content__paragraph p, [itemprop=articleBody] p, article p",
-    ),
+    createArticleLeadReader: () =>
+      articleDescription(
+        UDN_SEARCH_URL,
+        options.request,
+        ".article-content__paragraph p, [itemprop=articleBody] p, article p",
+      ),
     publisher: { kind: "media", name: "聯合新聞網" },
     section: "站內搜尋",
     createTool: (topics = options.topics) =>

@@ -52,6 +52,7 @@ interface MoneyUdnOptions {
 
 interface Article {
   title: string;
+  description?: string;
   url: string;
   sourceUrl: string;
   date: string | null;
@@ -129,8 +130,15 @@ function parseSearchPage(html: string, pageUrl: URL): ParsedPage {
       .trim();
     const time = row.find("time").first();
     const date = parsedDate(time.attr("datetime") ?? time.text());
+    const description = row
+      .find(".story__text")
+      .first()
+      .text()
+      .replace(/\s+/g, " ")
+      .trim();
     articles.push({
       title,
+      ...(description && description !== title && { description }),
       url,
       sourceUrl: pageUrl.href,
       date: date.date,
@@ -250,6 +258,7 @@ function resultItem(
 ): SearchItem {
   return {
     title: article.title,
+    ...(article.description && { description: article.description }),
     url: article.url,
     publicationDate: article.date ?? "",
     keywordMatches: [
@@ -845,11 +854,12 @@ export function createMoneyUdnSource(
 ): SourceDefinition {
   return {
     id: "money-udn-news",
-    readArticleLead: articleDescription(
-      MONEY_UDN_SEARCH_URL,
-      options.request,
-      "#article_body p, [itemprop=articleBody] p, article p",
-    ),
+    createArticleLeadReader: () =>
+      articleDescription(
+        MONEY_UDN_SEARCH_URL,
+        options.request,
+        "#article_body p, [itemprop=articleBody] p, article p",
+      ),
     publisher: { kind: "media", name: "經濟日報" },
     section: "站內搜尋",
     createTool: (topics = options.topics) =>

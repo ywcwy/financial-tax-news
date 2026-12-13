@@ -23,16 +23,12 @@ function officialListing(
   section: string,
   createSource: () => SearchSource,
 ): SourceDefinition {
-  let articleSource: SearchSource | undefined;
   return {
     id,
     publisher: { kind: "government", name },
     section,
     createTool: () => paginatedListingTool(createSource()),
-    async readArticleLead(url, title) {
-      articleSource ??= createSource();
-      return articleSource.readDescription?.(url, title);
-    },
+    createArticleLeadReader: () => createSource().readDescription,
   };
 }
 

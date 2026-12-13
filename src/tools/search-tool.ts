@@ -28,7 +28,8 @@ export interface SourceDefinition {
   publisher: Publisher;
   section?: string;
   validateWindow?(window: SearchWindow): void;
-  readArticleLead?(url: string, title: string): Promise<string | undefined>;
+  createArticleLeadReader?():
+    ((url: string, title: string) => Promise<string | undefined>) | undefined;
   createTool(topics?: readonly MediaSearchTopic[]): SearchTool;
 }
 
