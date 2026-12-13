@@ -352,6 +352,13 @@ function drawArticles(articles) {
         tags.append(element("span", keyword, "keyword-tag"));
       row.append(tags);
     }
+    if (article.contentTags?.length) {
+      const tags = element("p", undefined, "keywords");
+      tags.append(element("span", "內容標籤", "hint"));
+      for (const keyword of article.contentTags)
+        tags.append(element("span", keyword, "keyword-tag"));
+      row.append(tags);
+    }
     return row;
   });
   byId("articles").replaceChildren(

@@ -1055,6 +1055,7 @@ test("browses CLI history read-only, prefers SQLite and preserves ungrouped down
         url: article.url + "?utm_source=new",
         publicationDate: article.publicationDate,
         keywords: ["回填關鍵字"],
+        contentTags: [],
         source: mediaSource,
         publisher: article.publisher,
         dateBasis: article.dateBasis,
@@ -1156,6 +1157,85 @@ test("uses the loaded source override and enforces the China Times window and ke
       ["遺產稅"],
     );
     assert.equal(result.sources[0].id, "chinatimes-news");
+  } finally {
+    await stop(server);
+  }
+});
+
+test("shows official content tags and replaces them when the same publication changes", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-content-tags-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  let revised = false;
+  const url = "https://example.test/news/1";
+  const server = createSearchServer(
+    directory,
+    [
+      {
+        id: "official",
+        publisher: { name: "財政部", kind: "government" },
+        createTool: () =>
+          paginatedListingTool(
+            {
+              ...source,
+              async readPage() {
+                return {
+                  number: 1,
+                  totalPages: 1,
+                  totalRows: 1,
+                  rows: [
+                    {
+                      title: revised ? "例行公告" : "實質受益人及信託受益人",
+                      url,
+                      publicationDateText: window.start,
+                    },
+                  ],
+                };
+              },
+            },
+            {
+              readArticleLeads: true,
+              async request(input) {
+                const href = String(input);
+                if (href === source.url + "/robots.txt")
+                  return new Response("User-agent: *");
+                assert.equal(href, url);
+                if (revised) return new Response(null, { status: 503 });
+                return new Response(
+                  "<article><p>說明扣繳與保險給付。</p><p>遺產稅</p></article>",
+                );
+              },
+            },
+          ),
+      },
+    ],
+    { outputDirectory: join(directory, "output") },
+  );
+  try {
+    const base = await listen(server);
+    const submit = async () => {
+      const response = await fetch(base + "/search-runs", {
+        method: "POST",
+        body: JSON.stringify(window),
+      });
+      assert.equal(response.status, 202);
+      return base + response.headers.get("Location");
+    };
+    const read = async (run: string) => {
+      const response = await fetch(run + "/results");
+      assert.equal(response.status, 200);
+      return (await response.json()).items[0];
+    };
+    const original = await submit();
+    const first = await read(original);
+    assert.deepEqual(
+      first.contentTags.sort(),
+      ["保險給付", "信託", "受益人", "實質受益人", "扣繳"].sort(),
+    );
+    assert.deepEqual(first.keywords, []);
+    revised = true;
+    const next = await submit();
+    assert.deepEqual((await read(next)).contentTags, []);
+    assert.deepEqual((await read(original)).contentTags, []);
   } finally {
     await stop(server);
   }

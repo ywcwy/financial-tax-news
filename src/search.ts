@@ -38,6 +38,7 @@ export interface Publisher {
 
 export interface ListedItem {
   title: string | null;
+  description?: string | null;
   url: string | null;
   publicationDateText: string;
   rawDateText?: string;
@@ -46,6 +47,7 @@ export interface ListedItem {
 
 export interface SearchItem {
   title: string;
+  description?: string;
   url: string;
   publicationDate: string;
   publisher?: Publisher;

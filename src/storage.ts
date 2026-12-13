@@ -103,6 +103,13 @@ export function openSearchStore(path: string) {
         PRIMARY KEY (run_id, source_id, article_key),
         FOREIGN KEY (source_id, article_key) REFERENCES publications(source_id, article_key)
       );
+      CREATE TABLE IF NOT EXISTS publication_tags (
+        source_id TEXT NOT NULL,
+        article_key TEXT NOT NULL,
+        keyword TEXT NOT NULL,
+        PRIMARY KEY (source_id, article_key, keyword),
+        FOREIGN KEY (source_id, article_key) REFERENCES publications(source_id, article_key)
+      );
     `);
     if (
       !db
@@ -321,7 +328,9 @@ export function openSearchStore(path: string) {
       return db
         .prepare(
           `
-          SELECT hit.source_id, hit.article_key, p.title, p.url, p.publication_date, hit.keywords
+          SELECT hit.source_id, hit.article_key, p.title, p.url, p.publication_date, hit.keywords,
+            COALESCE((SELECT json_group_array(keyword) FROM publication_tags AS tag
+              WHERE tag.source_id = hit.source_id AND tag.article_key = hit.article_key), '[]') AS content_tags
           FROM publication_hits AS hit
           JOIN publications AS p USING (source_id, article_key)
           WHERE hit.run_id = ?
@@ -336,6 +345,7 @@ export function openSearchStore(path: string) {
           url: String(row.url),
           publicationDate: String(row.publication_date),
           keywords: JSON.parse(String(row.keywords)) as string[],
+          contentTags: JSON.parse(String(row.content_tags)) as string[],
         }));
     },
     ...reader,

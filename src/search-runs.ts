@@ -94,6 +94,7 @@ export function openSearchRuns(
       results.items.map((item) => ({
         ...item,
         sourceId: publicationSourceId(item.source) ?? "",
+        isGovernment: item.publisher?.kind === "government",
       })),
       exportDirectory,
     );

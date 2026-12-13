@@ -21,6 +21,7 @@ export interface SearchSource {
   dateField: string;
   coverageLimit?: string;
   readPage(page: number): Promise<ListingPage>;
+  readDescription?(url: string, title: string): Promise<string | undefined>;
 }
 
 function pageRecord(requested: number): PageRecord {
@@ -157,8 +158,12 @@ export async function runSearch(
           item: row,
         });
       } else {
+        const description =
+          row.description?.trim() ||
+          (await source.readDescription?.(row.url, row.title));
         page.items.push({
           title: row.title,
+          ...(description && { description }),
           url: row.url,
           publicationDate: date,
           ...(row.publisher && { publisher: row.publisher }),

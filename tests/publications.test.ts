@@ -156,7 +156,10 @@ test(
     <div id="pages"><a class="active">1</a><p>總共 1 頁，1 筆資料</p></div>
   `;
     const mockFetch = `data:text/javascript,${encodeURIComponent(
-      `globalThis.fetch = async () => {
+      `globalThis.fetch = async (url) => {
+      if (new URL(url).pathname === "/robots.txt") {
+        return new Response("User-agent: *\\nDisallow: /");
+      }
       console.log("offline fixture ready");
       await new Promise(resolve => process.stdin.once("data", resolve));
       return new Response(${JSON.stringify(html)});

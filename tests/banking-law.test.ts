@@ -39,7 +39,9 @@ test("searches the registered banking law source across both pages and exports d
   const requests: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: URL | string) => {
     requests.push(String(url));
-    return new Response(requests.length === 1 ? firstPage : secondPage);
+    if (new URL(url).pathname === "/robots.txt")
+      return new Response("User-agent: *\nDisallow: /");
+    return new Response(String(url) === firstPageUrl ? firstPage : secondPage);
   });
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-banking-test-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -48,7 +50,11 @@ test("searches the registered banking law source across both pages and exports d
     .submit(window, { sourceIds: ["banking-law"], exportDirectory: directory })
     .completion.finally(runs.close);
 
-  assert.deepEqual(requests, [firstPageUrl, secondPageUrl]);
+  assert.deepEqual(requests, [
+    firstPageUrl,
+    "https://law.banking.gov.tw/robots.txt",
+    secondPageUrl,
+  ]);
   assert.equal(result.status, "complete");
   assert.equal(result.items.length, 11);
   assert.equal(result.items[0].publicationDate, "2026-12-04");
