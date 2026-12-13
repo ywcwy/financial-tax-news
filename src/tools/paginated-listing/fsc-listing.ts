@@ -1,4 +1,4 @@
-import { articleDescription } from "./article-description.ts";
+import { articleDescription } from "../article-description.ts";
 import { load, type CheerioAPI } from "cheerio";
 import { dateFromRoc } from "../../search.ts";
 import type { ListingPage, SearchSource } from "./scan.ts";

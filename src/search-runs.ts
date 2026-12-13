@@ -14,6 +14,7 @@ import {
 import type { SearchWindow } from "./search.ts";
 import { cliLeaseRenewalInterval, openSearchStore } from "./storage.ts";
 import { publicationSourceId } from "./publication-sources.ts";
+import { newsEventBatch, type NewsEmbeddings } from "./news-events.ts";
 
 type SourceProgressContext = {
   source: RunSource;
@@ -55,11 +56,13 @@ export function openSearchRuns(
     recoverInterrupted = false,
     origin = "service",
     logProgress,
+    embeddings,
   }: {
     sources?: readonly SourceDefinition[];
     recoverInterrupted?: boolean;
     origin?: "cli" | "service";
     logProgress?: SearchProgress;
+    embeddings?: NewsEmbeddings;
   } = {},
 ) {
   const store = openSearchStore(join(directory, "search.sqlite"));
@@ -305,6 +308,7 @@ export function openSearchRuns(
     getRun: store.getRun,
     getArtifacts: store.getArtifacts,
     getPublicationHits: store.getPublicationHits,
+    clusterNewsBatch: embeddings && newsEventBatch(store, embeddings),
     close: store.close,
   };
 }

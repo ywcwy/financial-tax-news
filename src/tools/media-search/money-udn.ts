@@ -1,3 +1,4 @@
+import { articleDescription } from "../article-description.ts";
 import { keywordPageProgress } from "./keyword-progress.ts";
 import { load } from "cheerio";
 import {
@@ -844,6 +845,11 @@ export function createMoneyUdnSource(
 ): SourceDefinition {
   return {
     id: "money-udn-news",
+    readArticleLead: articleDescription(
+      MONEY_UDN_SEARCH_URL,
+      options.request,
+      "#article_body p, [itemprop=articleBody] p, article p",
+    ),
     publisher: { kind: "media", name: "經濟日報" },
     section: "站內搜尋",
     createTool: (topics = options.topics) =>

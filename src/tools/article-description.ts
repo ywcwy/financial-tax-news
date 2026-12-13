@@ -1,20 +1,23 @@
 import { load } from "cheerio";
-import { waitBeforeRequest } from "../request-delay.ts";
-import { readRobots, robotsAllows } from "../robots.ts";
+import { waitBeforeRequest } from "./request-delay.ts";
+import { readRobots, robotsAllows } from "./robots.ts";
 
 export function articleDescription(
-  listingUrl: string,
-  request: typeof fetch,
-  paragraphs = "article p, .article-content p, .page-content p",
+  sourceUrl: string | URL,
+  request: typeof fetch = (...args) => fetch(...args),
+  paragraphs = "article p, [itemprop=articleBody] p, .article-content p, .page-content p",
 ) {
-  const origin = new URL(listingUrl).origin;
+  const origin = new URL(sourceUrl).origin;
   const userAgent = "financial-tax-news/1.0";
   let rules: Promise<string> | undefined;
   return async (href: string, title: string) => {
     const url = URL.parse(href);
     if (!url || url.origin !== origin || url.username || url.password) return;
     try {
-      rules ??= readRobots(origin, request, userAgent, 5_000);
+      rules ??= readRobots(origin, request, userAgent, 5_000).catch((error) => {
+        rules = undefined;
+        throw error;
+      });
       if (!robotsAllows(await rules, url, userAgent)) return;
       await waitBeforeRequest();
       const response = await request(url, {

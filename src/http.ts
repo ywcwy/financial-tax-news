@@ -13,6 +13,11 @@ import { defaultMediaSearchProfile } from "./media-search-catalog.ts";
 import { mediaSearchTopics } from "./media-search-settings.ts";
 import { prepareSearchRequest, selectSearchSources } from "./search-request.ts";
 import { enabledSources } from "./source-switches.ts";
+import {
+  defaultEventThreshold,
+  NewsEmbeddingError,
+  type NewsEmbeddings,
+} from "./news-events.ts";
 
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -42,6 +47,7 @@ type SearchRequest = {
   window: SearchWindow;
   sourceIds?: unknown;
   keywords?: unknown;
+  threshold?: unknown;
 };
 
 async function readSearchRequest(
@@ -66,6 +72,7 @@ async function readSearchRequest(
       window: searchWindow(body.start, body.end, defaultSearchProfile.timeZone),
       sourceIds: body.sourceIds,
       keywords: body.keywords,
+      threshold: body.threshold,
     };
   } catch {
     throw new RequestError(
@@ -78,7 +85,10 @@ async function readSearchRequest(
 export function createSearchServer(
   directory: string,
   sources?: readonly SourceDefinition[],
-  { outputDirectory = "output" }: { outputDirectory?: string } = {},
+  {
+    outputDirectory = "output",
+    embeddings,
+  }: { outputDirectory?: string; embeddings?: NewsEmbeddings } = {},
 ) {
   mkdirSync(directory, { recursive: true });
   const catalog = sources ?? [
@@ -104,10 +114,12 @@ export function createSearchServer(
   const runs = openSearchRuns(directory, {
     recoverInterrupted: true,
     logProgress: console.log,
+    embeddings,
   });
   const history = searchHistory(outputDirectory, runs);
   let active: { id: string; completion: Promise<unknown> } | undefined;
   let latestLog: { runId: string; messages: string[] } | undefined;
+  const pendingBatches = new Set<Promise<unknown>>();
 
   async function route(request: IncomingMessage, response: ServerResponse) {
     const path = request.url?.split("?")[0];
@@ -134,6 +146,42 @@ export function createSearchServer(
     }
     if (request.method === "GET" && path === "/search-runs") {
       return sendJson(response, 200, history.listRuns());
+    }
+    if (request.method === "POST" && path === "/news-events") {
+      const {
+        window,
+        sourceIds,
+        threshold = defaultEventThreshold,
+      } = await readSearchRequest(request);
+      const selection = selectSearchSources(catalog, catalog, [], sourceIds);
+      if (selection.kind !== "selected") {
+        throw new RequestError(
+          400,
+          "請提供至少一個已登錄的搜尋來源 sourceIds。",
+        );
+      }
+      if (
+        typeof threshold !== "number" ||
+        !Number.isFinite(threshold) ||
+        threshold < 0 ||
+        threshold > 2
+      ) {
+        throw new RequestError(400, "threshold 須為 0 到 2 的數字。");
+      }
+      if (!runs.clusterNewsBatch) {
+        throw new RequestError(503, "尚未設定新聞事件分群的 Gemini API 金鑰。");
+      }
+      const batch = runs.clusterNewsBatch(window, selection.sources, threshold);
+      pendingBatches.add(batch);
+      try {
+        return sendJson(response, 200, await batch);
+      } catch (error) {
+        if (!(error instanceof NewsEmbeddingError)) throw error;
+        console.error(error);
+        throw new RequestError(502, "無法取得有效的新聞向量，請稍後重試。");
+      } finally {
+        pendingBatches.delete(batch);
+      }
     }
     if (request.method === "POST" && path === "/search-runs") {
       const { window, sourceIds, keywords } = await readSearchRequest(request);
@@ -266,8 +314,11 @@ export function createSearchServer(
     });
   });
   server.once("close", () => {
-    if (active) void active.completion.finally(() => runs.close());
-    else runs.close();
+    if (active || pendingBatches.size) {
+      void Promise.allSettled([active?.completion, ...pendingBatches]).then(
+        () => runs.close(),
+      );
+    } else runs.close();
   });
   return server;
 }

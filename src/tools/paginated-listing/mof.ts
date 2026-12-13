@@ -1,4 +1,4 @@
-import { articleDescription } from "./article-description.ts";
+import { articleDescription } from "../article-description.ts";
 import { randomUUID } from "node:crypto";
 import { load } from "cheerio";
 import { CookieJar } from "tough-cookie";

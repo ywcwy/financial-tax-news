@@ -131,6 +131,20 @@ CLI 與 HTTP 共用[搜尋執行模組](src/search-runs.ts)，由該模組依[�
 
 `src/tools/` 集中放置[共用工具介面](src/tools/search-tool.ts)與各種工具的實作。目前的[分頁列表工具](src/tools/paginated-listing/index.ts)包含[翻頁與完成判準](src/tools/paginated-listing/scan.ts)，以及各官網的列表轉接器。
 
+### 新聞事件分群 API
+
+在 HTTP 服務的執行環境設定 `GEMINI_API_KEY`。若使用本機 `.env`，可執行 `node --env-file=.env src/server.ts`。查詢使用共用 SQLite 已儲存的發布內容，可涵蓋多次 CLI 與 HTTP 搜尋執行。日期包含起訖兩日，`sourceIds` 必須明確列出至少一個已登錄來源，也可選擇已停用來源的歷史資料。
+
+```sh
+curl http://127.0.0.1:3000/news-events \
+  -H 'Content-Type: application/json' \
+  -d '{"start":"2026-12-04","end":"2026-12-08","sourceIds":["mof-news","money-udn-news"],"threshold":0.15}'
+```
+
+`threshold` 是允許合併的最大 cosine distance，範圍為 0 至 2，預設暫定為 0.15。官方發布內容須至少有一個已儲存的內容標籤。服務優先使用來源摘要，再嘗試讀取允許存取的原文導言。分群請求將每篇的標題與可用導言送到 Gemini，並依模型與輸入內容在 SQLite 快取向量。 [Gemini embedding 文件](https://ai.google.dev/gemini-api/docs/embeddings)
+
+回傳 `model`、`window`、`sourceIds`、`threshold` 和 `groups`。每群包含 `representative` 與 `articles`，其中各篇保有 `url` 和 `contentTags`。`titleOnly: true` 表示僅使用標題，單篇事件也會回傳。未設定金鑰時回傳 `503`，無法取得有效向量時回傳 `502`。再次請求會重用已成功快取的向量。
+
 ## 容器部署
 
 ```sh

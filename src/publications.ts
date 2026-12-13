@@ -77,13 +77,13 @@ export function publicationKey(href: string): string | undefined {
 
 export function preparePublicationWriter(db: DatabaseSync) {
   const insert = db.prepare(`
-    INSERT INTO publications (source_id, article_key, title, url, publication_date, observed_at, observed_run_id, content_tags_checked)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO publications (source_id, article_key, title, url, publication_date, observed_at, observed_run_id, content_tags_checked, description)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (source_id, article_key) DO NOTHING
   `);
   const update = db.prepare(`
     UPDATE publications
-    SET title = ?, url = ?, publication_date = ?, observed_at = ?, observed_run_id = ?, content_tags_checked = ?
+    SET title = ?, url = ?, publication_date = ?, observed_at = ?, observed_run_id = ?, content_tags_checked = ?, description = ?
     WHERE source_id = ? AND article_key = ?
       AND (observed_at, observed_run_id) < (?, ?)
   `);
@@ -135,6 +135,8 @@ export function preparePublicationWriter(db: DatabaseSync) {
     let hitsAdded = 0;
     for (const { key, item, keywords } of hits.values()) {
       const { sourceId, title, url, publicationDate } = item;
+      const description =
+        typeof item.description === "string" ? item.description.trim() : "";
       const checked = Number(item.isGovernment !== undefined);
       const inserted = insert.run(
         sourceId,
@@ -145,6 +147,7 @@ export function preparePublicationWriter(db: DatabaseSync) {
         time,
         runId,
         checked,
+        description,
       ).changes;
       publicationsAdded += Number(inserted);
       const updated =
@@ -156,6 +159,7 @@ export function preparePublicationWriter(db: DatabaseSync) {
           time,
           runId,
           checked,
+          description,
           sourceId,
           key,
           time,

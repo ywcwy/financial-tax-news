@@ -15,7 +15,7 @@ import type {
 } from "../src/tools/search-tool.ts";
 import { searchWindow } from "../src/search.ts";
 import type { SearchSource } from "../src/tools/paginated-listing/scan.ts";
-import { articleDescription } from "../src/tools/paginated-listing/article-description.ts";
+import { articleDescription } from "../src/tools/article-description.ts";
 import { paginatedListingTool } from "../src/tools/paginated-listing/index.ts";
 import { defaultSearchProfile } from "../src/search-catalog.ts";
 import { openSearchStore } from "../src/storage.ts";
@@ -1302,6 +1302,194 @@ test("history uses one filter identity for current and former official source ID
       "mof-news": "mof-news",
       "mof-law": "mof-law",
     });
+  } finally {
+    await stop(server);
+  }
+});
+
+test("groups a news batch across searches and reuses embeddings after a restart", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-events-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const day = "2026-12-04";
+  const item = (
+    path: string,
+    title: string,
+    publicationDate = day,
+    description?: string,
+  ) => ({
+    title,
+    url: `https://example.test/${path}`,
+    publicationDate,
+    description,
+    dateBasis: {
+      field: "published",
+      raw: publicationDate,
+      sourceUrl: source.url,
+    },
+  });
+  const original = item("b", "遺產稅統計", day, "本月公布首批統計");
+  let reporting = item("a", "統計報導", "2026-12-05");
+  const correction = item("c", "統計更正", "2026-12-05");
+  const leadRequest: typeof fetch = async (url) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/robots.txt") return new Response("User-agent: *\nDisallow:");
+    if (path === "/a") {
+      return new Response(
+        "<article><p>統計報導正文</p><p>第二段</p></article>",
+      );
+    }
+    return new Response(null, { status: 503 });
+  };
+  const sources: SourceDefinition[] = [
+    {
+      id: "official",
+      publisher: { kind: "government", name: "Official" },
+      createTool: () => ({
+        target: source,
+        async search(_, record) {
+          record({
+            items: [
+              original,
+              item("exclude", "活動公告"),
+              item("outside", "遺產稅去年", "2026-12-03"),
+            ],
+            followUps: [],
+          });
+          return { status: "complete", stopReason: "end_of_listing" };
+        },
+      }),
+    },
+    {
+      id: "media",
+      readArticleLead: articleDescription(source.url, leadRequest),
+      publisher: { kind: "media", name: "Media" },
+      createTool: () => ({
+        target: source,
+        async search(_, record) {
+          record({ items: [reporting, correction], followUps: [] });
+          return { status: "complete", stopReason: "end_of_listing" };
+        },
+      }),
+    },
+  ];
+  const inputs: string[] = [];
+  let invalidCorrection = true;
+  const embeddings = {
+    model: "offline-v1",
+    async embed(text: string) {
+      inputs.push(text);
+      if (text.includes("首批統計")) return [1, 0];
+      if (text.includes("統計報導")) return [0.8, 0.6];
+      if (text.includes("統計更正"))
+        return invalidCorrection ? [0, 0] : [0.25, Math.sqrt(0.9375)];
+      throw new Error("Unexpected article sent for embedding");
+    },
+  };
+  const options = { embeddings };
+  let server = createSearchServer(directory, sources, options);
+  try {
+    let base = await listen(server);
+    const submit = async (sourceId: string) => {
+      const response = await fetch(`${base}/search-runs`, {
+        method: "POST",
+        body: JSON.stringify({
+          start: window.start,
+          end: window.end,
+          sourceIds: [sourceId],
+          keywords: ["遺產稅"],
+        }),
+      });
+      assert.equal(response.status, 202);
+      const location = response.headers.get("Location");
+      assert.ok(location);
+      for (let attempt = 0; attempt < 25; attempt++) {
+        const run = await (await fetch(`${base}${location}`)).json();
+        if (run.status === "complete") return;
+        await setTimeout(20);
+      }
+      throw new Error("Search did not finish.");
+    };
+    const requestBatch = (
+      threshold: number,
+      sourceIds = ["official", "media"],
+    ) =>
+      fetch(`${base}/news-events`, {
+        method: "POST",
+        body: JSON.stringify({
+          start: day,
+          end: "2026-12-05",
+          sourceIds,
+          threshold,
+        }),
+      });
+    const cluster = async (threshold: number, sourceIds?: string[]) => {
+      const response = await requestBatch(threshold, sourceIds);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    await submit("official");
+    await submit("media");
+    await submit("media");
+    assert.equal((await requestBatch(-1)).status, 400);
+    assert.equal((await requestBatch(0.25)).status, 502);
+    invalidCorrection = false;
+    const { groups } = await cluster(0.25);
+    assert.deepEqual(
+      groups.map(
+        (group: { representative: { url: string } }) =>
+          group.representative.url,
+      ),
+      [original.url, correction.url],
+    );
+    assert.deepEqual(
+      groups[0].articles.map(
+        ({ url, titleOnly }: { url: string; titleOnly: boolean }) => [
+          url,
+          titleOnly,
+        ],
+      ),
+      [
+        [reporting.url, false],
+        [original.url, false],
+      ],
+    );
+    assert.deepEqual(groups[0].representative.contentTags, ["遺產稅"]);
+    assert.deepEqual(
+      groups[1].articles.map(({ url }: { url: string }) => url),
+      [correction.url],
+    );
+    assert.equal(inputs.length, 4);
+
+    assert.equal(groups[1].representative.titleOnly, true);
+    assert.equal(groups[0].articles[0].lead, "統計報導正文");
+    assert.match(inputs[0], /統計報導正文/);
+    assert.doesNotMatch(inputs[0], /第二段/);
+    assert.equal(
+      (await cluster(0.8)).groups[0].representative.url,
+      reporting.url,
+    );
+
+    await stop(server);
+    server = createSearchServer(directory, sources, options);
+    base = await listen(server);
+    assert.equal((await cluster(0.1)).groups.length, 3);
+    assert.equal((await cluster(0.25, ["media"])).groups.length, 1);
+    assert.equal(inputs.length, 4);
+
+    reporting = { ...reporting, description: "增加原文摘要" };
+    await submit("media");
+    await cluster(0.25);
+    assert.equal(inputs.length, 5);
+    assert.match(inputs[4], /增加原文摘要/);
+    assert.doesNotMatch(inputs[4], /統計報導正文/);
+
+    await stop(server);
+    server = createSearchServer(directory, sources, {
+      embeddings: { ...embeddings, model: "offline-v2" },
+    });
+    base = await listen(server);
+    assert.equal((await cluster(0.25)).model, "offline-v2");
+    assert.equal(inputs.length, 8);
   } finally {
     await stop(server);
   }

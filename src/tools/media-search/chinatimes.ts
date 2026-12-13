@@ -1,3 +1,4 @@
+import { articleDescription } from "../article-description.ts";
 import { keywordPageProgress, type PageProgress } from "./keyword-progress.ts";
 import { uniqueMediaKeywords } from "../../media-search-settings.ts";
 import {
@@ -165,6 +166,7 @@ function checkArticle(
     const { date, ...dateBasis } = publication;
     const item: SearchItem = {
       title,
+      ...(description && description !== title && { description }),
       url: href.href,
       publicationDate: date,
       publisher: { kind: "media", name: apiText(row.sitename) || siteName },
@@ -345,6 +347,7 @@ async function searchKeyword(
 export function createChinaTimesSource(): SourceDefinition {
   return {
     id: "chinatimes-news",
+    readArticleLead: articleDescription(articleOrigin),
     publisher: { kind: "media", name: siteName },
     validateWindow: validateChinaTimesWindow,
     createTool: (topics) => ({

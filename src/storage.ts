@@ -93,6 +93,7 @@ export function openSearchStore(path: string) {
         observed_at TEXT NOT NULL,
         observed_run_id TEXT NOT NULL,
         content_tags_checked INTEGER NOT NULL DEFAULT 0,
+        description TEXT,
         PRIMARY KEY (source_id, article_key)
       );
       -- Backfilled hits may refer to an execution in a read-only archive.
@@ -110,6 +111,12 @@ export function openSearchStore(path: string) {
         keyword TEXT NOT NULL,
         PRIMARY KEY (source_id, article_key, keyword),
         FOREIGN KEY (source_id, article_key) REFERENCES publications(source_id, article_key)
+      );
+      CREATE TABLE IF NOT EXISTS news_embeddings (
+        model TEXT NOT NULL,
+        input_hash TEXT NOT NULL,
+        vector TEXT NOT NULL CHECK (json_valid(vector)),
+        PRIMARY KEY (model, input_hash)
       );
     `);
     if (
@@ -142,15 +149,18 @@ export function openSearchStore(path: string) {
     if (!runColumns.some(({ name }) => name === "cli_lease_until")) {
       db.exec("ALTER TABLE search_runs ADD COLUMN cli_lease_until INTEGER");
     }
+    const publicationColumns = db
+      .prepare("PRAGMA table_info(publications)")
+      .all();
     if (
-      !db
-        .prepare("PRAGMA table_info(publications)")
-        .all()
-        .some(({ name }) => name === "content_tags_checked")
+      !publicationColumns.some(({ name }) => name === "content_tags_checked")
     ) {
       db.exec(
         "ALTER TABLE publications ADD COLUMN content_tags_checked INTEGER NOT NULL DEFAULT 0",
       );
+    }
+    if (!publicationColumns.some(({ name }) => name === "description")) {
+      db.exec("ALTER TABLE publications ADD COLUMN description TEXT");
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -334,6 +344,59 @@ export function openSearchStore(path: string) {
     },
     importPublications(runs: PublicationObservations[]) {
       return transaction(() => runs.map(writePublications));
+    },
+    getNewsBatch(
+      window: SearchWindow,
+      sources: readonly { id: string; official: boolean }[],
+    ) {
+      return db
+        .prepare(
+          `
+        SELECT p.source_id, p.article_key, p.title, p.url, p.publication_date,
+          COALESCE(p.description, (
+            SELECT item.value ->> '$.description'
+            FROM search_artifacts AS artifact,
+              json_each(COALESCE(artifact.results -> '$.items', artifact.results -> '$.announcements')) AS item
+            WHERE artifact.run_id = p.observed_run_id AND item.value ->> '$.url' = p.url
+              AND (item.value ->> '$.source.id' IS NULL OR item.value ->> '$.source.id' = p.source_id)
+            LIMIT 1
+          )) AS description,
+          (SELECT json_group_array(keyword) FROM publication_tags
+            WHERE source_id = p.source_id AND article_key = p.article_key) AS tags
+        FROM json_each(?) AS selected
+        JOIN publications AS p ON p.source_id = selected.value ->> '$.id'
+        WHERE p.publication_date BETWEEN ? AND ?
+          AND (selected.value ->> '$.official' = 0 OR EXISTS (
+            SELECT 1 FROM publication_tags
+            WHERE source_id = p.source_id AND article_key = p.article_key
+          ))
+        ORDER BY p.url, p.source_id, p.article_key
+      `,
+        )
+        .all(JSON.stringify(sources), window.start, window.end)
+        .map((row) => ({
+          sourceId: String(row.source_id),
+          articleKey: String(row.article_key),
+          title: String(row.title),
+          url: String(row.url),
+          publicationDate: String(row.publication_date),
+          description:
+            typeof row.description === "string" ? row.description : undefined,
+          contentTags: JSON.parse(String(row.tags)) as string[],
+        }));
+    },
+    getNewsEmbedding(model: string, inputHash: string): unknown {
+      const row = db
+        .prepare(
+          "SELECT vector FROM news_embeddings WHERE model = ? AND input_hash = ?",
+        )
+        .get(model, inputHash);
+      return row && JSON.parse(String(row.vector));
+    },
+    saveNewsEmbedding(model: string, inputHash: string, vector: number[]) {
+      db.prepare(
+        "INSERT INTO news_embeddings VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+      ).run(model, inputHash, JSON.stringify(vector));
     },
     getPublicationHits(runId: string): PublicationHit[] {
       return db
