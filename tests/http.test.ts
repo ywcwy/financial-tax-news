@@ -643,12 +643,12 @@ test("serves the browser workspace and its configured sources and keywords", asy
     assert.match(html, /src="\/tax-leopard\.png"/);
     assert.match(
       html,
-      /id="submit-search"[\s\S]*<\/form>\s*<p\s+id="last-search-note"[\s\S]*href="#results">搜尋結果<\/a>[\s\S]*<\/p>\s*<section id="search-log"/,
+      /id="submit-search"[\s\S]*<\/form>\s*<p\s+id="last-search-note"[\s\S]*href="#result-heading">搜尋結果<\/a>[\s\S]*<\/p>\s*<section id="search-log"/,
     );
     assert.match(html, /id="results"\s+aria-label="搜尋結果"\s+tabindex="-1"/);
     assert.match(
       html,
-      /<h2 id="run-title">\s*搜尋執行結果 <span id="result-count"/,
+      /<h3 id="result-heading"[^>]*>\s*共 <span id="result-count"[^>]*><\/span>\s*<\/h3>\s*<div\s+id="result-tags"[^>]*><\/div>\s*<div id="articles"/,
     );
     assert.match(html, /<select id="history-source"/);
     assert.doesNotMatch(html, /result-source|所選執行的結果/);
@@ -1245,6 +1245,63 @@ test("shows official content tags and replaces them when the same publication ch
     assert.equal((await (await fetch(next)).json()).status, "complete");
     assert.deepEqual((await read(next))[0].contentTags, ["贈與稅"]);
     assert.deepEqual((await read(original))[0].contentTags, ["贈與稅"]);
+  } finally {
+    await stop(server);
+  }
+});
+
+test("history uses one filter identity for current and former official source IDs", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-history-alias-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const official = defaultSearchProfile.sources.filter(({ id }) =>
+    ["mof-news", "mof-law"].includes(id),
+  );
+  const sources: SourceDefinition[] = official.flatMap((definition) => {
+    const { target } = definition.createTool();
+    const createTool = (): SearchTool => ({
+      target,
+      async search() {
+        return { status: "complete", stopReason: "end_of_listing" };
+      },
+    });
+    return [
+      { ...definition, createTool },
+      { ...definition, id: definition.id.slice(4), createTool },
+    ];
+  });
+  const runs = openSearchRuns(directory, { sources });
+  try {
+    for (const sourceIds of [
+      ["news", "law"],
+      ["mof-news", "mof-law"],
+    ]) {
+      await runs.submit(window, { sourceIds }).completion;
+    }
+  } finally {
+    runs.close();
+  }
+
+  const server = createSearchServer(directory, sources, {
+    outputDirectory: join(directory, "output"),
+  });
+  try {
+    const base = await listen(server);
+    const response = await fetch(base + "/search-runs");
+    assert.equal(response.status, 200);
+    const history = (await response.json()) as {
+      sources: { id: string; historySourceId?: string }[];
+    }[];
+    const identities = Object.fromEntries(
+      history.flatMap(({ sources }) =>
+        sources.map(({ id, historySourceId }) => [id, historySourceId ?? id]),
+      ),
+    );
+    assert.deepEqual(identities, {
+      news: "mof-news",
+      law: "mof-law",
+      "mof-news": "mof-news",
+      "mof-law": "mof-law",
+    });
   } finally {
     await stop(server);
   }

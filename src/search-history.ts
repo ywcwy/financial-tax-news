@@ -289,11 +289,21 @@ export function searchHistory(outputDirectory: string, service: HistoryStore) {
     for (const [id, run] of jsonOnly) {
       if (!runs.has(id)) runs.set(id, run);
     }
-    return [...runs.values()].sort(
-      (a, b) =>
-        (b.startedAt ? Date.parse(b.startedAt) : 0) -
-        (a.startedAt ? Date.parse(a.startedAt) : 0),
-    );
+    return [...runs.values()]
+      .sort(
+        (a, b) =>
+          (b.startedAt ? Date.parse(b.startedAt) : 0) -
+          (a.startedAt ? Date.parse(a.startedAt) : 0),
+      )
+      .map((run) => ({
+        ...run,
+        sources: run.sources.map((source) => {
+          const historySourceId = publicationSourceId(source);
+          return historySourceId && historySourceId !== source.id
+            ? { ...source, historySourceId }
+            : source;
+        }),
+      }));
   }
 
   function getRun(id: string) {

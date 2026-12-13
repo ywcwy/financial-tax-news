@@ -318,6 +318,10 @@ function displayRun(run) {
       partial ? "" : stopLabels.get(source.stopReason),
     ].filter(Boolean);
     if (details.length) entry.append(element("p", details.join(" · "), "hint"));
+    const total = element("p", undefined, "hint");
+    total.dataset.sourceTotal = source.id;
+    total.hidden = true;
+    entry.append(total);
     if (partial) entry.append(partialSourceDetails(run, source, status, index));
     return entry;
   });
@@ -364,15 +368,68 @@ function drawArticles(articles) {
   );
 }
 
+function displayArticleFilters(articles) {
+  const eligibleArticles = articles
+    .filter(
+      (article) =>
+        article.publisher?.kind !== "government" || article.contentTags?.length,
+    )
+    .map((article) => ({
+      article,
+      tags: [...(article.keywords ?? []), ...(article.contentTags ?? [])],
+    }));
+  const tags = [...new Set(eligibleArticles.flatMap(({ tags }) => tags))].sort(
+    (a, b) => a.localeCompare(b, "zh-Hant-TW"),
+  );
+  const selected = new Set(tags);
+  const filters = byId("result-tags");
+  const count = byId("result-count");
+
+  function renderArticles() {
+    const matches = eligibleArticles
+      .filter(
+        ({ tags }) => !tags.length || tags.some((tag) => selected.has(tag)),
+      )
+      .map(({ article }) => article);
+    drawArticles(matches);
+    count.textContent = matches.length + " 筆新聞";
+  }
+
+  filters.replaceChildren(
+    ...tags.map((tag) => {
+      const button = element("button", tag);
+      button.type = "button";
+      button.setAttribute("aria-pressed", "true");
+      button.addEventListener("click", () => {
+        if (!selected.delete(tag)) selected.add(tag);
+        button.setAttribute("aria-pressed", String(selected.has(tag)));
+        renderArticles();
+      });
+      return button;
+    }),
+  );
+  filters.hidden = !tags.length;
+  renderArticles();
+}
+
 function displayResults(run, results) {
   const sources = new Map(run.sources.map(({ id, name }) => [id, name]));
-  for (const { source } of results.items)
+  const singleSourceId =
+    run.sources.length === 1 ? run.sources[0].id : undefined;
+  const totals = new Map();
+  for (const { source } of results.items) {
     if (source) sources.set(source.id, source.name);
-  const visibleArticles = results.items.filter(
-    (article) =>
-      article.publisher?.kind !== "government" || article.contentTags?.length,
-  );
-  drawArticles(visibleArticles);
+    const id = source?.id ?? singleSourceId;
+    totals.set(id, (totals.get(id) ?? 0) + 1);
+  }
+  for (const total of byId("progress").querySelectorAll(
+    "[data-source-total]",
+  )) {
+    total.textContent =
+      "共 " + (totals.get(total.dataset.sourceTotal) ?? 0) + " 筆新聞";
+    total.hidden = false;
+  }
+  displayArticleFilters(results.items);
 
   const followUp = byId("follow-up");
   followUp.hidden = !results.followUps.length;
@@ -380,8 +437,6 @@ function displayResults(run, results) {
   byId("follow-up-summary").textContent =
     "待補查項目 · " + results.followUps.length;
   const followUpSources = new Set();
-  const singleSourceId =
-    run.sources.length === 1 ? run.sources[0].id : undefined;
   byId("follow-up-items").replaceChildren(
     ...results.followUps.map(({ sourceId = singleSourceId, detail, item }) => {
       const source = sources.get(sourceId);
@@ -400,14 +455,13 @@ function displayResults(run, results) {
   )) {
     button.hidden = !followUpSources.has(button.dataset.followUpSource);
   }
-  const count = byId("result-count");
-  count.textContent = visibleArticles.length + " 筆";
-  count.hidden = false;
   byId("results").hidden = false;
 }
 
 function historySourceKey(source) {
-  return source.id === "legacy" ? source.url : source.id;
+  return (
+    source.historySourceId ?? (source.id === "legacy" ? source.url : source.id)
+  );
 }
 
 function visibleHistory() {
@@ -521,7 +575,6 @@ function selectRun(id, navigation = "push") {
   }
   historySelect.value = id ?? "";
   byId("results").hidden = true;
-  byId("result-count").hidden = true;
   byId("run-detail").hidden = true;
   byId("run-message").textContent = id
     ? "載入搜尋執行…"
@@ -540,7 +593,7 @@ keywordFilter.addEventListener("input", renderKeywords);
 byId("last-search-link").addEventListener("click", (event) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  byId("results").focus();
+  byId("result-heading").focus();
 });
 historySelect.addEventListener("change", () => selectRun(historySelect.value));
 historySource.addEventListener("change", () => {
