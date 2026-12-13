@@ -92,6 +92,7 @@ export function openSearchStore(path: string) {
         publication_date TEXT NOT NULL,
         observed_at TEXT NOT NULL,
         observed_run_id TEXT NOT NULL,
+        content_tags_checked INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (source_id, article_key)
       );
       -- Backfilled hits may refer to an execution in a read-only archive.
@@ -140,6 +141,16 @@ export function openSearchStore(path: string) {
     }
     if (!runColumns.some(({ name }) => name === "cli_lease_until")) {
       db.exec("ALTER TABLE search_runs ADD COLUMN cli_lease_until INTEGER");
+    }
+    if (
+      !db
+        .prepare("PRAGMA table_info(publications)")
+        .all()
+        .some(({ name }) => name === "content_tags_checked")
+    ) {
+      db.exec(
+        "ALTER TABLE publications ADD COLUMN content_tags_checked INTEGER NOT NULL DEFAULT 0",
+      );
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -329,8 +340,8 @@ export function openSearchStore(path: string) {
         .prepare(
           `
           SELECT hit.source_id, hit.article_key, p.title, p.url, p.publication_date, hit.keywords,
-            COALESCE((SELECT json_group_array(keyword) FROM publication_tags AS tag
-              WHERE tag.source_id = hit.source_id AND tag.article_key = hit.article_key), '[]') AS content_tags
+            CASE WHEN p.content_tags_checked THEN (SELECT json_group_array(keyword) FROM publication_tags AS tag
+              WHERE tag.source_id = hit.source_id AND tag.article_key = hit.article_key) END AS content_tags
           FROM publication_hits AS hit
           JOIN publications AS p USING (source_id, article_key)
           WHERE hit.run_id = ?
@@ -345,7 +356,10 @@ export function openSearchStore(path: string) {
           url: String(row.url),
           publicationDate: String(row.publication_date),
           keywords: JSON.parse(String(row.keywords)) as string[],
-          contentTags: JSON.parse(String(row.content_tags)) as string[],
+          contentTags:
+            typeof row.content_tags === "string"
+              ? (JSON.parse(row.content_tags) as string[])
+              : undefined,
         }));
     },
     ...reader,

@@ -15,6 +15,7 @@ import type {
 } from "../src/tools/search-tool.ts";
 import { searchWindow } from "../src/search.ts";
 import type { SearchSource } from "../src/tools/paginated-listing/scan.ts";
+import { articleDescription } from "../src/tools/paginated-listing/article-description.ts";
 import { paginatedListingTool } from "../src/tools/paginated-listing/index.ts";
 import { defaultSearchProfile } from "../src/search-catalog.ts";
 import { openSearchStore } from "../src/storage.ts";
@@ -1167,6 +1168,19 @@ test("shows official content tags and replaces them when the same publication ch
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   let revised = false;
   const url = "https://example.test/news/1";
+  const otherUrl = source.url + "/news/2";
+  const revisedTitle = "贈與稅例行公告";
+  const request: typeof fetch = async (input) => {
+    const href = String(input);
+    if (href === source.url + "/robots.txt")
+      return new Response("User-agent: *");
+    if (href === otherUrl) return new Response(null, { status: 404 });
+    assert.equal(href, url);
+    if (revised) return new Response(null, { status: 503 });
+    return new Response(
+      "<article><p><br>說明扣繳與保險給付。<br>遺產稅</p></article>",
+    );
+  };
   const server = createSearchServer(
     directory,
     [
@@ -1174,38 +1188,31 @@ test("shows official content tags and replaces them when the same publication ch
         id: "official",
         publisher: { name: "財政部", kind: "government" },
         createTool: () =>
-          paginatedListingTool(
-            {
-              ...source,
-              async readPage() {
-                return {
-                  number: 1,
-                  totalPages: 1,
-                  totalRows: 1,
-                  rows: [
-                    {
-                      title: revised ? "例行公告" : "實質受益人及信託受益人",
-                      url,
-                      publicationDateText: window.start,
-                    },
-                  ],
-                };
-              },
+          paginatedListingTool({
+            ...source,
+            readDescription: articleDescription(source.url, request),
+            async readPage() {
+              return {
+                number: 1,
+                totalPages: 1,
+                totalRows: 2,
+                rows: [
+                  {
+                    title: revised
+                      ? revisedTitle
+                      : "境外所得稅、實質受益人及信託受益人",
+                    url,
+                    publicationDateText: window.start,
+                  },
+                  {
+                    title: "遺產稅公告",
+                    url: otherUrl,
+                    publicationDateText: window.start,
+                  },
+                ],
+              };
             },
-            {
-              readArticleLeads: true,
-              async request(input) {
-                const href = String(input);
-                if (href === source.url + "/robots.txt")
-                  return new Response("User-agent: *");
-                assert.equal(href, url);
-                if (revised) return new Response(null, { status: 503 });
-                return new Response(
-                  "<article><p>說明扣繳與保險給付。</p><p>遺產稅</p></article>",
-                );
-              },
-            },
-          ),
+          }),
       },
     ],
     { outputDirectory: join(directory, "output") },
@@ -1223,19 +1230,21 @@ test("shows official content tags and replaces them when the same publication ch
     const read = async (run: string) => {
       const response = await fetch(run + "/results");
       assert.equal(response.status, 200);
-      return (await response.json()).items[0];
+      return (await response.json()).items;
     };
     const original = await submit();
-    const first = await read(original);
+    const [first, other] = await read(original);
+    assert.deepEqual(other.contentTags, ["遺產稅"]);
     assert.deepEqual(
       first.contentTags.sort(),
-      ["保險給付", "信託", "受益人", "實質受益人", "扣繳"].sort(),
+      ["保險給付", "信託", "受益人", "實質受益人", "扣繳", "境外所得"].sort(),
     );
     assert.deepEqual(first.keywords, []);
     revised = true;
     const next = await submit();
-    assert.deepEqual((await read(next)).contentTags, []);
-    assert.deepEqual((await read(original)).contentTags, []);
+    assert.equal((await (await fetch(next)).json()).status, "complete");
+    assert.deepEqual((await read(next))[0].contentTags, ["贈與稅"]);
+    assert.deepEqual((await read(original))[0].contentTags, ["贈與稅"]);
   } finally {
     await stop(server);
   }

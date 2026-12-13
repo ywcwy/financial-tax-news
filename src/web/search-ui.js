@@ -346,16 +346,14 @@ function drawArticles(articles) {
       date.append("日期依據 ", trustedLink(sourceUrl ?? listingUrl, text));
       row.append(date);
     }
-    if (article.keywords.length) {
+    for (const [keywords, label] of [
+      [article.keywords, ""],
+      [article.contentTags ?? [], "內容標籤"],
+    ]) {
+      if (!keywords.length) continue;
       const tags = element("p", undefined, "keywords");
-      for (const keyword of article.keywords)
-        tags.append(element("span", keyword, "keyword-tag"));
-      row.append(tags);
-    }
-    if (article.contentTags?.length) {
-      const tags = element("p", undefined, "keywords");
-      tags.append(element("span", "內容標籤", "hint"));
-      for (const keyword of article.contentTags)
+      if (label) tags.append(element("span", label, "hint"));
+      for (const keyword of keywords)
         tags.append(element("span", keyword, "keyword-tag"));
       row.append(tags);
     }

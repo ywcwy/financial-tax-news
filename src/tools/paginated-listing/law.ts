@@ -1,3 +1,4 @@
+import { articleDescription } from "./article-description.ts";
 import { load } from "cheerio";
 import { dateFromRoc } from "../../search.ts";
 import type { SearchSource } from "./scan.ts";
@@ -13,6 +14,7 @@ function createLawListingSource(
   return {
     name,
     url: listingUrl,
+    readDescription: articleDescription(listingUrl, request),
     dateField: "最新訊息列表／資料日期",
     coverageLimit:
       "來源僅顯示近三個月的資料，無法確認時間窗更早的部分；請另行補查。",

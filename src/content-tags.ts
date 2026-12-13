@@ -31,9 +31,9 @@ export function contentTags(title: string, description?: string) {
           ({ start, end }) =>
             !occurrences.some(
               (other) =>
-                other.start <= start &&
-                other.end >= end &&
-                (other.start < start || other.end > end),
+                other.start < end &&
+                other.end > start &&
+                other.end - other.start > end - start,
             ),
         )
         .map(({ keyword }) => keyword),

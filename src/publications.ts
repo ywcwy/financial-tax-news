@@ -26,7 +26,7 @@ export type PublicationHit = {
   url: string;
   publicationDate: string;
   keywords: string[];
-  contentTags: string[];
+  contentTags?: string[];
 };
 
 export function publicationKey(href: string): string | undefined {
@@ -77,13 +77,13 @@ export function publicationKey(href: string): string | undefined {
 
 export function preparePublicationWriter(db: DatabaseSync) {
   const insert = db.prepare(`
-    INSERT INTO publications (source_id, article_key, title, url, publication_date, observed_at, observed_run_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO publications (source_id, article_key, title, url, publication_date, observed_at, observed_run_id, content_tags_checked)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (source_id, article_key) DO NOTHING
   `);
   const update = db.prepare(`
     UPDATE publications
-    SET title = ?, url = ?, publication_date = ?, observed_at = ?, observed_run_id = ?
+    SET title = ?, url = ?, publication_date = ?, observed_at = ?, observed_run_id = ?, content_tags_checked = ?
     WHERE source_id = ? AND article_key = ?
       AND (observed_at, observed_run_id) < (?, ?)
   `);
@@ -135,6 +135,7 @@ export function preparePublicationWriter(db: DatabaseSync) {
     let hitsAdded = 0;
     for (const { key, item, keywords } of hits.values()) {
       const { sourceId, title, url, publicationDate } = item;
+      const checked = Number(item.isGovernment !== undefined);
       const inserted = insert.run(
         sourceId,
         key,
@@ -143,6 +144,7 @@ export function preparePublicationWriter(db: DatabaseSync) {
         publicationDate,
         time,
         runId,
+        checked,
       ).changes;
       publicationsAdded += Number(inserted);
       const updated =
@@ -153,6 +155,7 @@ export function preparePublicationWriter(db: DatabaseSync) {
           publicationDate,
           time,
           runId,
+          checked,
           sourceId,
           key,
           time,
@@ -163,7 +166,7 @@ export function preparePublicationWriter(db: DatabaseSync) {
         recordHit.run(runId, sourceId, key, JSON.stringify([...keywords]))
           .changes,
       );
-      if (updated && item.isGovernment !== undefined) {
+      if (updated) {
         clearTags.run(sourceId, key);
         for (const keyword of item.isGovernment
           ? contentTags(title, item.description)

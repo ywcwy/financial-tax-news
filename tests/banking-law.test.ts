@@ -88,16 +88,15 @@ test("searches the registered banking law source across both pages and exports d
 });
 
 test("flags a changed banking law page total", async (t) => {
-  t.mock.method(
-    globalThis,
-    "fetch",
-    async (url: URL | string) =>
-      new Response(
-        String(url) === firstPageUrl
-          ? firstPage
-          : listing(2, Array(10).fill("115.09.21"), 3),
-      ),
-  );
+  t.mock.method(globalThis, "fetch", async (url: URL | string) => {
+    if (new URL(url).pathname === "/robots.txt")
+      return new Response("User-agent: *\nDisallow: /");
+    return new Response(
+      String(url) === firstPageUrl
+        ? firstPage
+        : listing(2, Array(10).fill("115.09.21"), 3),
+    );
+  });
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-banking-test-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const runs = openSearchRuns(directory);
@@ -115,7 +114,11 @@ test("marks a fragment-only banking law link as an incomplete row", async (t) =>
     'href="NewsContent.aspx?msgid=1#content"',
     'href="#content"',
   );
-  t.mock.method(globalThis, "fetch", async () => new Response(malformedPage));
+  t.mock.method(globalThis, "fetch", async (url: URL | string) => {
+    if (new URL(url).pathname === "/robots.txt")
+      return new Response("User-agent: *\nDisallow: /");
+    return new Response(malformedPage);
+  });
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-banking-test-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const runs = openSearchRuns(directory);

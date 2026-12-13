@@ -6,7 +6,7 @@ import { publicationKey, type PublicationHit } from "./publications.ts";
 import type { FollowUp, SearchItem, SearchWindow } from "./search.ts";
 import { readSearchStore, type RunSummary } from "./storage.ts";
 import type { RunSource } from "./tools/search-tool.ts";
-import { contentTags } from "./content-tags.ts";
+import { contentTags as findContentTags } from "./content-tags.ts";
 
 export const runIdPattern = "[a-f0-9-]{36}";
 const runIdRegex = new RegExp(`^${runIdPattern}$`);
@@ -106,7 +106,7 @@ export function resultView(
         publisher,
         contentTags:
           publisher?.kind === "government"
-            ? contentTags(item.title, item.description)
+            ? findContentTags(item.title, item.description)
             : [],
         keywords: [
           ...new Set((keywordMatches ?? []).map(({ keyword }) => keyword)),
@@ -149,15 +149,20 @@ export function resultView(
             const snapshot = snapshotsByPublication.get(
               JSON.stringify([sourceId, articleKey]),
             );
+            const publisher =
+              snapshot?.publisher ?? bySource.get(sourceId)?.publisher;
             return {
               title,
               url,
               publicationDate,
               keywords,
-              contentTags,
+              contentTags:
+                contentTags ??
+                (publisher?.kind === "government"
+                  ? findContentTags(title)
+                  : []),
               source: snapshot?.source ?? hitSources.get(sourceId),
-              publisher:
-                snapshot?.publisher ?? bySource.get(sourceId)?.publisher,
+              publisher,
               dateBasis:
                 snapshot?.publicationDate === publicationDate
                   ? snapshot.dateBasis
