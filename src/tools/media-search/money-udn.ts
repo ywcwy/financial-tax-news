@@ -1,4 +1,4 @@
-import { articleDescription } from "../article-description.ts";
+import { articleBody, articleDescription } from "../article-description.ts";
 import { keywordPageProgress } from "./keyword-progress.ts";
 import { load } from "cheerio";
 import {
@@ -852,14 +852,13 @@ export function createMoneyUdnSearchTool({
 export function createMoneyUdnSource(
   options: MoneyUdnOptions = {},
 ): SourceDefinition {
+  const paragraphs = "#article_body p, [itemprop=articleBody] p, article p";
   return {
     id: "money-udn-news",
     createArticleLeadReader: () =>
-      articleDescription(
-        MONEY_UDN_SEARCH_URL,
-        options.request,
-        "#article_body p, [itemprop=articleBody] p, article p",
-      ),
+      articleDescription(MONEY_UDN_SEARCH_URL, options.request, paragraphs),
+    createArticleBodyReader: () =>
+      articleBody(MONEY_UDN_SEARCH_URL, options.request, paragraphs),
     publisher: { kind: "media", name: "經濟日報" },
     section: "站內搜尋",
     createTool: (topics = options.topics) =>

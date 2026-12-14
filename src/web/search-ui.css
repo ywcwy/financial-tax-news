@@ -37,12 +37,14 @@ h2 {
 
 input,
 select,
+textarea,
 button {
   font: inherit;
 }
 
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 button:focus-visible,
 a:focus-visible,
 summary:focus-visible {
@@ -157,7 +159,8 @@ label {
 }
 
 input:not([type="checkbox"]),
-select {
+select,
+textarea {
   display: block;
   width: 100%;
   margin-top: 4px;
@@ -183,7 +186,8 @@ input[type="checkbox"] {
   margin-top: 8px;
 }
 
-.source-actions button {
+.source-actions button,
+.decision-heading button {
   border: 1px solid #b8c8be;
   border-radius: 7px;
   background: var(--surface);
@@ -194,11 +198,13 @@ input[type="checkbox"] {
   cursor: pointer;
 }
 
-.source-actions button:hover:not(:disabled) {
+.source-actions button:hover:not(:disabled),
+.decision-heading button:hover:not(:disabled) {
   background: #e8f1e9;
 }
 
-.source-actions button:disabled {
+.source-actions button:disabled,
+.decision-heading button:disabled {
   color: var(--muted);
   opacity: 0.6;
   cursor: default;
@@ -285,23 +291,25 @@ input[type="checkbox"] {
   font-weight: 700;
 }
 .primary {
-  border: 0;
+  border: 1px solid #b5cdbf;
   border-radius: 8px;
   width: 100%;
-  background: var(--accent);
-  color: #fff;
+  background: #e7f1e9;
+  color: #204d3e;
   padding: 11px 16px;
   font-weight: 700;
   cursor: pointer;
 }
 
-.primary:hover,
+.primary:not(:disabled):hover,
 .primary:focus-visible {
-  background: #174c3c;
+  background: #d9eade;
 }
 
 .primary:disabled {
-  background: #687a72;
+  border-color: var(--line);
+  background: #f1f4f0;
+  color: var(--muted);
   cursor: default;
 }
 
@@ -584,19 +592,19 @@ input[type="checkbox"] {
   font-size: 0.76rem;
 }
 
-.follow-up {
+.result-notes {
   border-top: 1px solid var(--line);
   padding-top: 13px;
   margin-top: 13px;
 }
 
-.follow-up summary {
+.result-notes summary {
   cursor: pointer;
   font-weight: 680;
   color: #794315;
 }
 
-.follow-up ul {
+.result-notes ul {
   padding-inline-start: 20px;
   font-size: 0.87rem;
   line-height: 1.7;
@@ -616,4 +624,124 @@ input[type="checkbox"] {
   .card {
     padding: 16px;
   }
+}
+
+.news-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.65rem;
+  margin-block: 1rem 0.5rem;
+}
+
+.news-filter-controls label {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.article .article-decision {
+  margin-top: 0.5rem;
+  font-weight: 650;
+}
+
+.decision-panel {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.65rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8faf7;
+}
+
+.decision-panel .article-decision {
+  margin-top: 0;
+}
+
+.decision-note {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.decision-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.decision-tag {
+  padding: 0.15rem 0.55rem;
+  border: 1px solid #d3dfd5;
+  border-radius: 999px;
+  background: #e8f0e8;
+  font-size: 0.78rem;
+}
+
+.decision-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+}
+
+.decision-history summary {
+  cursor: pointer;
+}
+
+#filter-override {
+  width: min(34rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: inherit;
+}
+
+#filter-override::backdrop {
+  background: rgb(22 37 28 / 45%);
+}
+
+#filter-override-form {
+  display: grid;
+  gap: 0.85rem;
+}
+
+#filter-override-form textarea {
+  resize: vertical;
+}
+
+#filter-override-tags {
+  margin: 0;
+}
+
+#filter-override-tag-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.55rem;
+  margin-top: 0.6rem;
+}
+
+.override-tag {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+#filter-override-error {
+  color: #a12d20;
+}
+
+#filter-override-error:empty {
+  display: none;
+}
+
+.model-usage {
+  margin-block: 0.4rem 0.85rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }

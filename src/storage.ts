@@ -21,6 +21,8 @@ import type {
   SearchWindow,
 } from "./search.ts";
 
+import { newsFilterStore } from "./news-filter-store.ts";
+
 type SourceProgress = RunSource & {
   status: "pending" | "running" | ToolOutcome["status"];
   stopReason: ToolOutcome["stopReason"] | null;
@@ -189,6 +191,7 @@ export function openSearchStore(path: string) {
   const writePublications = preparePublicationWriter(db);
 
   return {
+    newsFilter: newsFilterStore(db, transaction),
     createRun(
       window: SearchWindow,
       sources: RunSource[],

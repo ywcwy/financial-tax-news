@@ -22,6 +22,38 @@ import {
 
 import { publicationKey } from "./publications.ts";
 import { publicationSourceId } from "./publication-sources.ts";
+import {
+  newsFilter,
+  publisherArticleReader,
+  type FilterArticleReader,
+  type NewsClassifier,
+} from "./news-filter.ts";
+import {
+  filterArticleId,
+  type ManualFilterDecision,
+} from "./news-filter-store.ts";
+import { newsFilterRules, type NewsFilterRules } from "./news-filter-rules.ts";
+
+function articleIdentity(item: ReturnType<typeof resultView>["items"][number]) {
+  return {
+    sourceId: publicationSourceId(item.source) ?? item.source?.id ?? "legacy",
+    articleKey: publicationKey(item.url) ?? item.url,
+  };
+}
+
+function filterSnapshotItems(
+  json: string | undefined,
+  sources: Parameters<typeof resultView>[2],
+) {
+  const items = resultView(json, [], sources).items;
+  const articles = new Map(
+    items.map((item) => {
+      const article = { ...item, ...articleIdentity(item) };
+      return [filterArticleId(article), article];
+    }),
+  );
+  return [...articles.values()];
+}
 
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -54,9 +86,10 @@ type SearchRequest = {
   threshold?: unknown;
 };
 
-async function readSearchRequest(
+async function readJsonBody(
   request: IncomingMessage,
-): Promise<SearchRequest> {
+  invalidJsonMessage = "請提供有效的 JSON。",
+): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
@@ -68,7 +101,20 @@ async function readSearchRequest(
     chunks.push(chunk);
   }
   try {
-    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new RequestError(400, invalidJsonMessage);
+  }
+}
+
+async function readSearchRequest(
+  request: IncomingMessage,
+): Promise<SearchRequest> {
+  const invalidDates =
+    "請提供 JSON 格式的 start 和 end，日期須為有效的 YYYY-MM-DD 且起日不得晚於訖日。";
+  const json = await readJsonBody(request, invalidDates);
+  try {
+    const body = json as Record<string, unknown> | null;
     if (typeof body?.start !== "string" || typeof body?.end !== "string") {
       throw new Error();
     }
@@ -79,11 +125,51 @@ async function readSearchRequest(
       threshold: body.threshold,
     };
   } catch {
+    throw new RequestError(400, invalidDates);
+  }
+}
+
+async function readFilterOverride(
+  request: IncomingMessage,
+  rules: NewsFilterRules,
+): Promise<ManualFilterDecision> {
+  const json = (await readJsonBody(request)) as Record<string, unknown> | null;
+  const { sourceId, articleKey, filterRunId, outcome, reason, tags } =
+    json ?? {};
+  if (
+    typeof sourceId !== "string" ||
+    !sourceId ||
+    typeof articleKey !== "string" ||
+    !articleKey ||
+    typeof filterRunId !== "string" ||
+    !filterRunId ||
+    (outcome !== "keep" && outcome !== "exclude") ||
+    typeof reason !== "string" ||
+    !reason.trim()
+  ) {
+    throw new RequestError(400, "請提供文章、篩選執行、人工判定及理由。");
+  }
+  if (
+    !Array.isArray(tags) ||
+    !tags.every(
+      (tag): tag is string =>
+        typeof tag === "string" && Object.hasOwn(rules.tags, tag),
+    ) ||
+    (outcome === "exclude") !== tags.length > 0
+  ) {
     throw new RequestError(
       400,
-      "請提供 JSON 格式的 start 和 end，日期須為有效的 YYYY-MM-DD 且起日不得晚於訖日。",
+      "明確排除須選擇至少一個已定義的排除標籤；保留請送出空標籤列表。",
     );
   }
+  return {
+    sourceId,
+    articleKey,
+    filterRunId,
+    outcome,
+    reason: reason.trim(),
+    tags: [...new Set(tags)],
+  };
 }
 
 export function createSearchServer(
@@ -92,7 +178,18 @@ export function createSearchServer(
   {
     outputDirectory = "output",
     embeddings,
-  }: { outputDirectory?: string; embeddings?: NewsEmbeddings } = {},
+    newsClassifier,
+    readFilterArticle,
+    filterRules = newsFilterRules,
+    filterTimeoutMs,
+  }: {
+    outputDirectory?: string;
+    embeddings?: NewsEmbeddings;
+    newsClassifier?: NewsClassifier;
+    readFilterArticle?: FilterArticleReader;
+    filterRules?: NewsFilterRules;
+    filterTimeoutMs?: number;
+  } = {},
 ) {
   mkdirSync(directory, { recursive: true });
   const catalog = sources ?? [
@@ -121,9 +218,28 @@ export function createSearchServer(
     embeddings,
   });
   const history = searchHistory(outputDirectory, runs);
+  runs.newsFilter.recoverInterrupted();
+  const defaultBodyReader = publisherArticleReader();
+  const bodyReaders = new Map(
+    catalog.map((source) => [source.id, source.createArticleBodyReader?.()]),
+  );
+  const filter = newsFilter(
+    runs.newsFilter,
+    filterRules,
+    newsClassifier,
+    readFilterArticle ??
+      ((url, title, signal, sourceUrl, sourceId) => {
+        const read = bodyReaders.get(sourceId);
+        return read
+          ? read(url, title, signal)
+          : defaultBodyReader(url, title, signal, sourceUrl, sourceId);
+      }),
+    filterTimeoutMs,
+  );
   let active: { id: string; completion: Promise<unknown> } | undefined;
   let latestLog: { runId: string; messages: string[] } | undefined;
   const pendingBatches = new Set<Promise<unknown>>();
+  const latestRunBatch = new Map<string, symbol>();
 
   async function sendEventBatch(
     request: IncomingMessage,
@@ -136,6 +252,9 @@ export function createSearchServer(
     if (!runs.clusterNewsBatch) {
       throw new RequestError(503, "尚未設定新聞事件分群的 Gemini API 金鑰。");
     }
+    const runId = runBatch?.runId;
+    const generation = Symbol();
+    if (runId) latestRunBatch.set(runId, generation);
     const controller = new AbortController();
     const { signal } = controller;
     const cancelOnDisconnect = () => {
@@ -161,12 +280,17 @@ export function createSearchServer(
       onProgress: streaming
         ? (message) => write({ type: "progress", message })
         : undefined,
+      onUsage: streaming
+        ? (modelUsage) => write({ type: "usage", modelUsage })
+        : undefined,
     });
     pendingBatches.add(batch);
     try {
       const result = await batch;
       if (signal.aborted || response.destroyed) return;
-      if (runBatch) runs.saveSearchEventResult(runBatch.runId, result);
+      if (runId && latestRunBatch.get(runId) === generation) {
+        runs.saveSearchEventResult(runId, result);
+      }
       if (!streaming) return sendJson(response, 200, result);
       write({ type: "result", result });
       response.end();
@@ -184,6 +308,9 @@ export function createSearchServer(
     } finally {
       response.removeListener("close", cancelOnDisconnect);
       pendingBatches.delete(batch);
+      if (runId && latestRunBatch.get(runId) === generation) {
+        latestRunBatch.delete(runId);
+      }
     }
   }
 
@@ -311,6 +438,62 @@ export function createSearchServer(
       return sendJson(response, 202, runs.getRun(runId));
     }
 
+    const filterMatch = path?.match(
+      new RegExp(
+        `^/search-runs/(${runIdPattern})/news-filter(?:/(start|resume|rerun|stop|override))?$`,
+      ),
+    );
+    if (filterMatch) {
+      const [, id, action] = filterMatch;
+      const found = history.getRun(id);
+      if (!found) throw new RequestError(404, "找不到這次搜尋。");
+      if (request.method === "GET" && !action) {
+        return sendJson(response, 200, filter.view(id));
+      }
+      if (request.method === "POST" && action === "override") {
+        const decision = await readFilterOverride(request, filterRules);
+        if (!runs.newsFilter.saveOverride(id, decision)) {
+          throw new RequestError(
+            409,
+            "目前的 AI 判定已變更，請重新載入新聞篩選結果。",
+          );
+        }
+        return sendJson(response, 200, filter.view(id));
+      }
+      if (request.method === "POST" && action === "stop") {
+        if (!filter.stop(id))
+          throw new RequestError(409, "目前沒有執行中的篩選。");
+        return sendJson(response, 202, filter.view(id));
+      }
+      if (
+        request.method === "POST" &&
+        (action === "start" || action === "resume" || action === "rerun")
+      ) {
+        if (!newsClassifier)
+          throw new RequestError(503, "尚未設定新聞篩選的 Gemini API 金鑰。");
+        if (found.run.status === "running" || !found.artifacts) {
+          throw new RequestError(409, "這次搜尋沒有可供篩選的已保存結果。");
+        }
+        const articles = filterSnapshotItems(
+          found.artifacts.json,
+          found.run.sources,
+        ).map(({ sourceId, articleKey, title, description, url, source }) => ({
+          sourceId,
+          articleKey,
+          title,
+          summary: description?.trim() || undefined,
+          url,
+          sourceUrl: source?.url,
+        }));
+        if (!articles.length)
+          throw new RequestError(409, "這次搜尋沒有可篩選的新聞。");
+        if (!filter.start(id, action, articles)) {
+          throw new RequestError(409, "目前的篩選狀態無法執行這項操作。");
+        }
+        return sendJson(response, 202, filter.view(id));
+      }
+    }
+
     const match = path?.match(
       new RegExp(
         `^/search-runs/(${runIdPattern})(?:/(search-report\\.md|search-results\\.json|results|news-events))?$`,
@@ -327,6 +510,10 @@ export function createSearchServer(
         return sendJson(response, 200, runs.getSearchEventResult(id));
       }
       const { run, artifacts } = found;
+      const latestFilter = runs.newsFilter.latest(id);
+      if (latestFilter && latestFilter.status !== "complete") {
+        throw new RequestError(409, "請先完成最新一輪新聞篩選，再產生事件群。");
+      }
       const hits = runs.getPublicationHits(id, true);
       if (!artifacts && !hits.length) {
         throw new RequestError(
@@ -335,33 +522,42 @@ export function createSearchServer(
         );
       }
       const results = resultView(artifacts?.json, hits, run.sources, true);
-      const articles = results.items
-        .filter(
-          ({ publisher, contentTags }) =>
-            publisher?.kind !== "government" || contentTags.length > 0,
-        )
-        .map(
-          ({
-            source,
-            title,
-            url,
-            publicationDate,
-            description,
-            keywords,
-            contentTags,
-          }) => ({
-            sourceId: publicationSourceId(source) ?? source?.id ?? "legacy",
-            sourceName: source?.name,
-            articleKey: publicationKey(url) ?? url,
-            title,
-            url,
-            publicationDate,
-            description,
-            keywords,
-            contentTags,
-          }),
-        );
-      if (!articles.length) {
+      const kept = new Set(
+        runs.newsFilter
+          .decisions(id)
+          .filter(({ effectiveOutcome }) => effectiveOutcome === "keep")
+          .map(filterArticleId),
+      );
+      const items = latestFilter
+        ? filterSnapshotItems(artifacts?.json, run.sources).filter((item) =>
+            kept.has(filterArticleId(item)),
+          )
+        : results.items.filter(
+            ({ publisher, contentTags }) =>
+              publisher?.kind !== "government" || contentTags.length > 0,
+          );
+      const articles = items.map((item) => {
+        const {
+          source,
+          title,
+          url,
+          publicationDate,
+          description,
+          keywords,
+          contentTags,
+        } = item;
+        return {
+          ...articleIdentity(item),
+          sourceName: source?.name,
+          title,
+          url,
+          publicationDate,
+          description,
+          keywords,
+          contentTags,
+        };
+      });
+      if (!articles.length && !latestFilter) {
         throw new RequestError(409, "這次搜尋沒有可分群的新聞。");
       }
       const sourceIds = new Set(articles.map(({ sourceId }) => sourceId));
@@ -396,12 +592,20 @@ export function createSearchServer(
         });
       if (file === "results") {
         const hits = runs.getPublicationHits(id);
-        if (artifacts || hits.length)
-          return sendJson(
-            response,
-            200,
-            resultView(artifacts?.json, hits, run.sources),
-          );
+        if (artifacts || hits.length) {
+          const results = resultView(artifacts?.json, hits, run.sources);
+          if (
+            new URL(request.url!, "http://localhost").searchParams.has(
+              "news-filter",
+            )
+          ) {
+            return sendJson(response, 200, {
+              ...results,
+              filterItems: filterSnapshotItems(artifacts?.json, run.sources),
+            });
+          }
+          return sendJson(response, 200, results);
+        }
       }
       if (!artifacts) {
         throw new RequestError(
@@ -434,11 +638,11 @@ export function createSearchServer(
     });
   });
   server.once("close", () => {
-    if (active || pendingBatches.size) {
-      void Promise.allSettled([active?.completion, ...pendingBatches]).then(
-        () => runs.close(),
-      );
-    } else runs.close();
+    void Promise.allSettled([
+      active?.completion,
+      ...pendingBatches,
+      filter.close(),
+    ]).then(() => runs.close());
   });
   return server;
 }

@@ -35,6 +35,13 @@ export interface SourceDefinition {
         signal?: AbortSignal,
       ) => Promise<string | undefined>)
     | undefined;
+  createArticleBodyReader?():
+    | ((
+        url: string,
+        title: string,
+        signal?: AbortSignal,
+      ) => Promise<string | undefined>)
+    | undefined;
   createTool(topics?: readonly MediaSearchTopic[]): SearchTool;
 }
 

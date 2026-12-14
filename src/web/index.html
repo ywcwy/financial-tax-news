@@ -126,6 +126,17 @@
                 <span id="result-count" aria-live="polite"></span>
               </button>
               <button
+                id="news-filter-tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="news-filter-panel"
+                tabindex="-1"
+              >
+                新聞篩選
+                <span id="news-filter-keep-count" aria-live="polite"></span>
+              </button>
+              <button
                 id="events-after"
                 type="button"
                 role="tab"
@@ -149,6 +160,61 @@
                 hidden
               ></div>
               <div id="articles"></div>
+              <details id="follow-up" class="result-notes" hidden>
+                <summary id="follow-up-summary"></summary>
+                <ul id="follow-up-items"></ul>
+              </details>
+            </div>
+            <div
+              id="news-filter-panel"
+              role="tabpanel"
+              aria-labelledby="news-filter-tab"
+              hidden
+            >
+              <div class="news-filter-controls">
+                <button
+                  id="start-news-filter"
+                  type="button"
+                  class="primary"
+                  disabled
+                >
+                  篩選新聞
+                </button>
+                <button id="stop-news-filter" type="button" hidden>
+                  停止篩選
+                </button>
+                <button id="resume-news-filter" type="button" hidden>
+                  繼續篩選
+                </button>
+                <button
+                  id="rerun-news-filter"
+                  type="button"
+                  class="primary"
+                  hidden
+                >
+                  重新篩選全部
+                </button>
+                <label
+                  >篩選結果
+                  <select id="news-filter-outcome">
+                    <option value="">全部文章</option>
+                    <option value="keep" selected>保留</option>
+                    <option value="exclude">明確排除</option>
+                    <option value="pending">待確認</option>
+                  </select>
+                </label>
+              </div>
+              <p id="news-filter-status" class="hint" role="status"></p>
+              <p
+                id="news-filter-model-usage"
+                class="hint model-usage"
+                hidden
+              ></p>
+              <div id="news-filter-articles"></div>
+              <details id="news-filter-errors" class="result-notes" hidden>
+                <summary id="news-filter-errors-summary">錯誤紀錄</summary>
+                <ul id="news-filter-error-items" class="hint"></ul>
+              </details>
             </div>
             <div
               id="event-result-panel"
@@ -167,7 +233,11 @@
                 </button>
                 <button type="button" id="stop-events" hidden>停止分群</button>
               </div>
+              <p id="event-filter-status" class="hint" role="status" hidden>
+                請先完成最新一輪新聞篩選，再產生事件群。
+              </p>
               <p id="event-batch-status" class="hint" role="status"></p>
+              <p id="event-model-usage" class="hint model-usage" hidden></p>
               <details id="event-log" class="search-log event-log" hidden>
                 <summary>分群紀錄</summary>
                 <pre
@@ -178,13 +248,36 @@
               </details>
               <div id="event-results"></div>
             </div>
-            <details id="follow-up" class="follow-up">
-              <summary id="follow-up-summary"></summary>
-              <ul id="follow-up-items"></ul>
-            </details>
           </section>
         </div>
       </section>
     </main>
+    <dialog id="filter-override" aria-labelledby="filter-override-title">
+      <form id="filter-override-form">
+        <h2 id="filter-override-title">人工改判</h2>
+        <p id="filter-override-article"></p>
+        <label>
+          判定
+          <select id="filter-override-outcome" required>
+            <option value="">請選擇判定</option>
+            <option value="keep">保留</option>
+            <option value="exclude">明確排除</option>
+          </select>
+        </label>
+        <label>
+          改判理由
+          <textarea id="filter-override-reason" rows="3" required></textarea>
+        </label>
+        <fieldset id="filter-override-tags" hidden>
+          <legend>排除標籤（至少選一個）</legend>
+          <div id="filter-override-tag-options"></div>
+        </fieldset>
+        <p id="filter-override-error" role="alert"></p>
+        <div class="event-actions">
+          <button type="submit" class="primary">儲存改判</button>
+          <button id="cancel-filter-override" type="button">取消</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

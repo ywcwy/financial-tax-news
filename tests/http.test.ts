@@ -650,6 +650,26 @@ test("serves the browser workspace and its configured sources and keywords", asy
       html,
       /id="result-heading"[^>]*role="tab"[^>]*>\s*本次搜尋 · 共\s+<span id="result-count"/,
     );
+    assert.match(
+      html,
+      /id="result-heading"[\s\S]*id="news-filter-tab"[^>]*role="tab"[^>]*>\s*新聞篩選[\s\S]*id="events-after"/,
+    );
+    assert.match(
+      html,
+      /新聞篩選\s*<span id="news-filter-keep-count" aria-live="polite"><\/span>/,
+    );
+    assert.match(
+      html,
+      /id="articles"><\/div>\s*<details id="follow-up"[^>]*>[\s\S]*?<\/details>\s*<\/div>\s*<div\s+id="news-filter-panel"[^>]*role="tabpanel"[^>]*>\s*<div class="news-filter-controls">\s*<button[^>]*id="start-news-filter"/,
+    );
+    assert.match(
+      html,
+      /id="news-filter-articles"><\/div>\s*<details id="news-filter-errors"[^>]*>[\s\S]*?<\/details>\s*<\/div>\s*<div\s+id="event-result-panel"/,
+    );
+    assert.match(
+      html,
+      /<select id="news-filter-outcome">\s*<option value="">全部文章<\/option>\s*<option value="keep" selected>保留<\/option>/,
+    );
     assert.match(html, /id="events-after"[^>]*role="tab"[^>]*>\s*事件分群/);
     assert.match(
       html,
@@ -1630,7 +1650,7 @@ test(
     let server = createSearchServer(directory, [sourceDefinition], {
       embeddings: {
         model: "offline-cancellation",
-        async embed(text, signal) {
+        async embed(text, signal, onUsage) {
           const title = titles.find((title) => text.includes(title));
           assert.ok(title);
           inputs.push(title);
@@ -1647,6 +1667,7 @@ test(
               );
             });
           }
+          onUsage?.({ promptTokenCount: title === titles[2] ? 42 : 28 });
           return [1, 0];
         },
       },
@@ -1709,6 +1730,19 @@ test(
         shared: 0,
         generated: 2,
       });
+      const usage = records.at(-1)?.result.modelUsage;
+      assert.deepEqual(usage, {
+        models: ["offline-cancellation"],
+        requests: 2,
+        retries: 0,
+        reportedRequests: 2,
+        inputTokens: 70,
+        peakInputTokens: 42,
+      });
+      assert.deepEqual(
+        records.filter(({ type }) => type === "usage").at(-1)?.modelUsage,
+        usage,
+      );
       assert.deepEqual(inputs, [titles[0], titles[1], titles[1], titles[2]]);
       assert.deepEqual(await saved(), records.at(-1)?.result);
 
@@ -1719,6 +1753,12 @@ test(
         cached: 3,
         shared: 0,
         generated: 0,
+      });
+      assert.deepEqual(latest.modelUsage, {
+        models: ["offline-cancellation"],
+        requests: 0,
+        retries: 0,
+        reportedRequests: 0,
       });
       assert.equal(inputs.length, 4);
       assert.deepEqual(await saved(), latest);
