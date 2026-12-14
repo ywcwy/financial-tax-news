@@ -22,6 +22,11 @@ export interface SearchSource {
   coverageLimit?: string;
   readPage(page: number): Promise<ListingPage>;
   readDescription?(url: string, title: string): Promise<string | undefined>;
+  readBody?(
+    url: string,
+    title: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined>;
 }
 
 function pageRecord(requested: number): PageRecord {

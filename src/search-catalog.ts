@@ -29,6 +29,7 @@ function officialListing(
     section,
     createTool: () => paginatedListingTool(createSource()),
     createArticleLeadReader: () => createSource().readDescription,
+    createArticleBodyReader: () => createSource().readBody,
   };
 }
 

@@ -439,7 +439,7 @@ function updateFilterControls(message) {
   const running = run?.status === "running";
   const canResume = ["failed", "stopped"].includes(run?.status);
   const actions = [
-    ["start-news-filter", !run, !filterHasArticles],
+    ["start-news-filter", !run, !filterHasArticles || !filterView],
     ["stop-news-filter", running, false],
     ["resume-news-filter", canResume, false],
     ["rerun-news-filter", !!run && !running, !filterHasArticles],
@@ -548,7 +548,7 @@ async function pollNewsFilter(version) {
 }
 
 async function changeNewsFilter(action) {
-  if (!runId || filterActionPending) return;
+  if (!runId || !filterView || filterActionPending) return;
   const version = runVersion;
   filterActionPending = true;
   ++filterPollVersion;
@@ -836,16 +836,16 @@ function displayResults(run, results) {
     total.hidden = false;
   }
   displayArticleFilters(results.items);
-  filterArticles = results.items;
+  filterArticles = results.filterItems;
   drawFilteredArticles();
-  filterHasArticles = results.items.length > 0;
+  filterHasArticles = filterArticles.length > 0;
   updateFilterControls();
-  const eligibleCount = results.items.some(
+  const hasEventArticles = results.items.some(
     (article) =>
       article.publisher?.kind !== "government" || article.contentTags?.length,
   );
-  byId("generate-events").disabled = eligibleCount === 0;
-  if (!eligibleCount) {
+  byId("generate-events").disabled = !hasEventArticles;
+  if (!hasEventArticles) {
     byId("event-batch-status").textContent = "這次搜尋沒有可分群的新聞。";
   }
 

@@ -11,7 +11,7 @@ export function articleDescription(
 ) {
   const origin = new URL(sourceUrl).origin;
   const userAgent = "financial-tax-news/1.0";
-  let rules: Promise<string> | undefined;
+  let rules: string | undefined;
   return async (href: string, title: string, signal?: AbortSignal) => {
     const url = URL.parse(href);
     if (
@@ -23,8 +23,9 @@ export function articleDescription(
     )
       return;
     try {
-      rules ??= readRobots(origin, request, userAgent, 5_000, signal);
-      if (!robotsAllows(await rules, url, userAgent)) return;
+      // Cache completed rules so canceling one article read does not abort another.
+      rules ??= await readRobots(origin, request, userAgent, 5_000, signal);
+      if (!robotsAllows(rules, url, userAgent)) return;
       await waitBeforeRequest((delay) =>
         timers.setTimeout(delay, undefined, { signal }),
       );
@@ -40,35 +41,33 @@ export function articleDescription(
         return;
       }
       const $ = load(await response.text());
+      if (content === "lead") {
+        const summary = [
+          $('meta[name="description"]').attr("content"),
+          $('meta[property="og:description"]').attr("content"),
+        ]
+          .map((text) => text?.replace(/\s+/g, " ").trim())
+          .find((text) => text && text !== title);
+        if (summary) return summary;
+      }
+
+      const selected = $(paragraphs).filter(
+        (_, element) =>
+          !$(element).closest("header, footer, nav, aside, figure").length,
+      );
+      selected.find("script, style").remove();
       if (content === "body") {
-        const body = $(paragraphs)
-          .filter(
-            (_, element) =>
-              !$(element).closest("header, footer, nav, aside, figure").length,
-          )
-          .map((_, element) => {
-            $(element).find("script, style").remove();
-            return $(element).text().replace(/\s+/g, " ").trim();
-          })
+        const body = selected
+          .map((_, element) => $(element).text().replace(/\s+/g, " ").trim())
           .get()
           .filter((text) => text && text !== title)
           .join("\n")
           .slice(0, 24000);
         return body || undefined;
       }
-      const summary = [
-        $('meta[name="description"]').attr("content"),
-        $('meta[property="og:description"]').attr("content"),
-      ]
-        .map((text) => text?.replace(/\s+/g, " ").trim())
-        .find((text) => text && text !== title);
-      if (summary) return summary;
 
-      for (const element of $(paragraphs)) {
+      for (const element of selected) {
         const paragraph = $(element);
-        if (paragraph.closest("header, footer, nav, aside, figure").length)
-          continue;
-        paragraph.find("script, style").remove();
         paragraph.find("br").replaceWith("\uFDD0");
         const intro = paragraph
           .text()
@@ -86,11 +85,10 @@ export function articleDescription(
   };
 }
 
-export function articleBody(origin: string | URL) {
-  return articleDescription(
-    origin,
-    undefined,
-    "article p, [itemprop=articleBody] p, .article-content p, .article-content__paragraph p, .page-content p, .page_content .main-a_03 p, .page_content .main-a_03:not(:has(p)), main p, .page-content li, [itemprop=articleBody] li",
-    "body",
-  );
+export function articleBody(
+  origin: string | URL,
+  request?: typeof fetch,
+  paragraphs = "article p, [itemprop=articleBody] p, .article-content p, .page-content p, main p, .page-content li, [itemprop=articleBody] li",
+) {
+  return articleDescription(origin, request, paragraphs, "body");
 }

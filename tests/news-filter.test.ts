@@ -22,7 +22,11 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-async function fixture(t: TestContext, titles: string[]) {
+async function fixture(
+  t: TestContext,
+  titles: string[],
+  updatedTitles = titles,
+) {
   const directory = mkdtempSync(join(tmpdir(), "tax-radar-filter-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const sources: SourceDefinition[] = ["media", "government"].map(
@@ -64,6 +68,8 @@ async function fixture(t: TestContext, titles: string[]) {
     return runId;
   }
   const runId = await search();
+  if (titles !== updatedTitles) await setTimeout(5);
+  titles = updatedTitles;
   const otherId = await search();
   runs.close();
 
@@ -95,6 +101,13 @@ async function fixture(t: TestContext, titles: string[]) {
     }
     return {
       request,
+      async results() {
+        const response = await fetch(
+          base + "/search-runs/" + runId + "/results?news-filter",
+        );
+        assert.equal(response.status, 200);
+        return response.json();
+      },
       async until(status: string) {
         for (;;) {
           const view = await request();
@@ -519,6 +532,158 @@ test(
       assert.equal(complete.errors[2].retryResult, "recovered");
       assert.equal(complete.errors[2].httpStatus, undefined);
       assert.doesNotMatch(JSON.stringify(complete), /private network details/);
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+test(
+  "shows the original search snapshot beside historical filter decisions",
+  { timeout: 5000 },
+  async (t) => {
+    const { runId, serve } = await fixture(t, ["原始標題"], ["新版標題"]);
+    const service = await serve({
+      async newsClassifier({ title, summary }) {
+        assert.equal(title, "原始標題");
+        assert.equal(summary, "原始標題摘要");
+        return { outcome: "keep", reason: "原始判定依據。" };
+      },
+    });
+    try {
+      await service.request(runId, "start");
+      const view = await service.until("complete");
+      const results = await service.results();
+      assert.equal(results.items[0].title, "新版標題");
+      assert.equal(results.filterItems[0].title, "原始標題");
+      assert.equal(
+        results.filterItems[0].articleKey,
+        view.decisions[0].articleKey,
+      );
+      assert.equal(results.filterItems[0].sourceId, view.decisions[0].sourceId);
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+test(
+  "reads publisher paragraphs through the real body reader only when needed",
+  { timeout: 7000 },
+  async (t) => {
+    const { runId, serve } = await fixture(t, ["ETF 投資推薦", "官方申報義務"]);
+    const network: string[] = [];
+    const fetchLocal = globalThis.fetch;
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (!url.startsWith(origin + "/")) return fetchLocal(input, init);
+        network.push(url);
+        if (url.endsWith("/robots.txt"))
+          return new Response("User-agent: *\nAllow: /");
+        assert.equal(url, origin + "/1");
+        return new Response(`<html><head><meta name="description" content="網頁宣傳摘要"></head>
+      <article><header><p>廣告</p></header><p>境外信託。</p><p>委託人須申報。</p></article></html>`);
+      },
+    );
+    const service = await serve({
+      async newsClassifier({ title, body }) {
+        if (title.startsWith("ETF"))
+          return {
+            outcome: "exclude",
+            reason: "投資推薦。",
+            tags: ["市場行情與投資"],
+          };
+        if (!body) return { outcome: "need_article", reason: "需要正文。" };
+        assert.equal(body, "境外信託。\n委託人須申報。");
+        return { outcome: "keep", reason: "列出境外信託申報義務。" };
+      },
+    });
+    try {
+      await service.request(runId, "start");
+      const view = await service.until("complete");
+      assert.deepEqual(network, [origin + "/robots.txt", origin + "/1"]);
+      assert.equal(
+        view.decisions.find(({ articleKey }: { articleKey: string }) =>
+          articleKey.endsWith("/1"),
+        ).outcome,
+        "keep",
+      );
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+test(
+  "stopping a robots check leaves another search's publisher fetch running",
+  { timeout: 8000 },
+  async (t) => {
+    const { runId, otherId, serve } = await fixture(
+      t,
+      ["較早的官方公告"],
+      ["較新的官方公告"],
+    );
+    const firstRobots = deferred<void>();
+    const secondAssessment = deferred<void>();
+    const firstCancelled = deferred<void>();
+    const fetchLocal = globalThis.fetch;
+    let robotChecks = 0;
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (!url.startsWith(origin + "/")) return fetchLocal(input, init);
+        if (url.endsWith("/robots.txt")) {
+          if (++robotChecks === 1) {
+            return new Promise<Response>((_, reject) => {
+              const signal = init?.signal;
+              assert.ok(signal);
+              signal.addEventListener(
+                "abort",
+                () => {
+                  firstCancelled.resolve();
+                  reject(signal.reason);
+                },
+                { once: true },
+              );
+              firstRobots.resolve();
+            });
+          }
+          return new Response("User-agent: *\nAllow: /");
+        }
+        return new Response("<article><p>原文申報義務。</p></article>");
+      },
+    );
+    const service = await serve({
+      async newsClassifier({ title, body }) {
+        if (body) return { outcome: "keep", reason: "正文說明申報義務。" };
+        if (title === "較新的官方公告") secondAssessment.resolve();
+        return { outcome: "need_article", reason: "需要正文。" };
+      },
+    });
+    try {
+      await service.request(runId, "start");
+      await firstRobots.promise;
+      await service.request(otherId, "start");
+      await secondAssessment.promise;
+      await setTimeout(0);
+      await service.request(runId, "stop");
+      await firstCancelled.promise;
+      for (;;) {
+        const view = await service.request(otherId);
+        if (view.run.status !== "running") {
+          assert.equal(view.run.status, "complete");
+          assert.equal(view.decisions[0].outcome, "keep");
+          break;
+        }
+        await setTimeout(10);
+      }
+      assert.equal(robotChecks, 2);
+      assert.deepEqual((await service.request(runId)).decisions, []);
     } finally {
       await service.close();
     }

@@ -38,6 +38,20 @@ function articleIdentity(item: ReturnType<typeof resultView>["items"][number]) {
   };
 }
 
+function filterSnapshotItems(
+  json: string | undefined,
+  sources: Parameters<typeof resultView>[2],
+) {
+  const items = resultView(json, [], sources).items;
+  const articles = new Map(
+    items.map((item) => {
+      const article = { ...item, ...articleIdentity(item) };
+      return [filterArticleId(article), article];
+    }),
+  );
+  return [...articles.values()];
+}
+
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/search-ui.css", ["search-ui.css", "text/css; charset=utf-8"]],
@@ -384,29 +398,20 @@ export function createSearchServer(
         if (found.run.status === "running" || !found.artifacts) {
           throw new RequestError(409, "這次搜尋沒有可供篩選的已保存結果。");
         }
-        const snapshot = resultView(
+        const articles = filterSnapshotItems(
           found.artifacts.json,
-          [],
           found.run.sources,
-        );
-        const articles = new Map(
-          snapshot.items.map((item) => {
-            const key = articleIdentity(item);
-            return [
-              filterArticleId(key),
-              {
-                ...key,
-                title: item.title,
-                summary: item.description?.trim() || undefined,
-                url: item.url,
-                sourceUrl: item.source?.url,
-              },
-            ];
-          }),
-        );
-        if (!articles.size)
+        ).map(({ sourceId, articleKey, title, description, url, source }) => ({
+          sourceId,
+          articleKey,
+          title,
+          summary: description?.trim() || undefined,
+          url,
+          sourceUrl: source?.url,
+        }));
+        if (!articles.length)
           throw new RequestError(409, "這次搜尋沒有可篩選的新聞。");
-        if (!filter.start(id, action, [...articles.values()])) {
+        if (!filter.start(id, action, articles)) {
           throw new RequestError(409, "目前的篩選狀態無法執行這項操作。");
         }
         return sendJson(response, 202, filter.view(id));
@@ -507,10 +512,7 @@ export function createSearchServer(
           ) {
             return sendJson(response, 200, {
               ...results,
-              items: results.items.map((item) => ({
-                ...item,
-                ...articleIdentity(item),
-              })),
+              filterItems: filterSnapshotItems(artifacts?.json, run.sources),
             });
           }
           return sendJson(response, 200, results);

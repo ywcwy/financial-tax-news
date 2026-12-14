@@ -1,4 +1,4 @@
-import { articleDescription } from "../article-description.ts";
+import { articleBody, articleDescription } from "../article-description.ts";
 import { keywordPageProgress } from "./keyword-progress.ts";
 import { load } from "cheerio";
 import {
@@ -893,14 +893,14 @@ function queryForBulkFallback(keywordCount: number): string {
 }
 
 export function createUdnSource(options: UdnOptions = {}): SourceDefinition {
+  const paragraphs =
+    ".article-content__paragraph p, [itemprop=articleBody] p, article p";
   return {
     id: "udn-news",
     createArticleLeadReader: () =>
-      articleDescription(
-        UDN_SEARCH_URL,
-        options.request,
-        ".article-content__paragraph p, [itemprop=articleBody] p, article p",
-      ),
+      articleDescription(UDN_SEARCH_URL, options.request, paragraphs),
+    createArticleBodyReader: () =>
+      articleBody(UDN_SEARCH_URL, options.request, paragraphs),
     publisher: { kind: "media", name: "聯合新聞網" },
     section: "站內搜尋",
     createTool: (topics = options.topics) =>
