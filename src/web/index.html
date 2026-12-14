@@ -232,6 +232,9 @@
                 </button>
                 <button type="button" id="stop-events" hidden>停止分群</button>
               </div>
+              <p id="event-filter-status" class="hint" role="status" hidden>
+                請先完成最新一輪新聞篩選，再產生事件群。
+              </p>
               <p id="event-batch-status" class="hint" role="status"></p>
               <p id="event-model-usage" class="hint model-usage" hidden></p>
               <details id="event-log" class="search-log event-log" hidden>
@@ -248,5 +251,32 @@
         </div>
       </section>
     </main>
+    <dialog id="filter-override" aria-labelledby="filter-override-title">
+      <form id="filter-override-form">
+        <h2 id="filter-override-title">人工改判</h2>
+        <p id="filter-override-article"></p>
+        <label>
+          判定
+          <select id="filter-override-outcome" required>
+            <option value="">請選擇判定</option>
+            <option value="keep">保留</option>
+            <option value="exclude">明確排除</option>
+          </select>
+        </label>
+        <label>
+          改判理由
+          <textarea id="filter-override-reason" rows="3" required></textarea>
+        </label>
+        <fieldset id="filter-override-tags" hidden>
+          <legend>排除標籤（至少選一個）</legend>
+          <div id="filter-override-tag-options"></div>
+        </fieldset>
+        <p id="filter-override-error" role="alert"></p>
+        <div class="event-actions">
+          <button type="submit" class="primary">儲存改判</button>
+          <button id="cancel-filter-override" type="button">取消</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

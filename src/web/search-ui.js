@@ -42,6 +42,7 @@ let runId;
 let runVersion = 0;
 let eventController;
 let hasSavedEvents = false;
+let hasLegacyEventArticles = false;
 let pollTimer;
 let historyRuns = [];
 let filterPollTimer;
@@ -53,6 +54,13 @@ let filterHasArticles = false;
 let filterArticles = [];
 const resultTabs = [...byId("result-tabs").querySelectorAll("[role=tab]")];
 const filterOutcome = byId("news-filter-outcome");
+const overrideDialog = byId("filter-override");
+const overrideForm = byId("filter-override-form");
+const overrideOutcome = byId("filter-override-outcome");
+const overrideReason = byId("filter-override-reason");
+const overrideTags = byId("filter-override-tags");
+const overrideError = byId("filter-override-error");
+let overrideTarget;
 const filterLabels = { keep: "保留", exclude: "明確排除", pending: "待確認" };
 const filterEvidenceLabels = {
   title: "標題",
@@ -353,16 +361,44 @@ function displayRun(run) {
   if (focusedId) byId(focusedId)?.focus({ preventScroll: true });
 }
 
-function appendFilterDecision(row, decision) {
-  const label = decision ? filterLabels[decision.outcome] : "尚未篩選";
-  const status = element("p", label, "article-decision");
+function appendFilterDecision(row, article, decision) {
   if (!decision) {
-    row.append(status);
+    row.append(element("p", "尚未篩選", "article-decision"));
     return;
   }
   const panel = element("div", undefined, "decision-panel");
   row.append(panel);
-  panel.append(status);
+  const { manual } = decision;
+  const heading = element("div", undefined, "decision-heading");
+  panel.append(heading);
+  if (manual) {
+    heading.append(
+      element(
+        "p",
+        filterLabels[manual.outcome] + " · 人工改判",
+        "article-decision",
+      ),
+    );
+    panel.append(
+      element("p", manual.reason, "decision-note"),
+      element("p", runDate.format(new Date(manual.decidedAt)), "decision-note"),
+    );
+    appendDecisionTags(panel, manual.tags);
+  }
+  const status = element(
+    "p",
+    (manual ? "AI 原判定 · " : "") + filterLabels[decision.outcome],
+    manual ? "decision-note" : "article-decision",
+  );
+  (manual ? panel : heading).append(status);
+  if (decision.outcome === "pending") {
+    const button = element("button", manual ? "編輯人工改判" : "人工改判");
+    button.type = "button";
+    button.addEventListener("click", () =>
+      openFilterOverride(article, decision),
+    );
+    heading.append(button);
+  }
   if (decision.pendingReason) {
     status.append(
       decision.pendingReason === "no_exclusion_tag"
@@ -371,13 +407,7 @@ function appendFilterDecision(row, decision) {
     );
   }
   panel.append(element("p", decision.reason, "decision-note"));
-  if (decision.tags.length) {
-    const tags = element("p", undefined, "decision-tags");
-    tags.append(
-      ...decision.tags.map((tag) => element("span", tag, "decision-tag")),
-    );
-    panel.append(tags);
-  }
+  appendDecisionTags(panel, decision.tags);
   const evidence = decision.evidence
     .map((kind) => filterEvidenceLabels[kind])
     .join("、");
@@ -394,6 +424,87 @@ function appendFilterDecision(row, decision) {
     );
   }
   panel.append(details);
+}
+
+function appendDecisionTags(panel, values) {
+  if (!values.length) return;
+  const tags = element("p", undefined, "decision-tags");
+  tags.append(...values.map((tag) => element("span", tag, "decision-tag")));
+  panel.append(tags);
+}
+
+function openFilterOverride(article, decision) {
+  overrideTarget = decision;
+  byId("filter-override-article").replaceChildren(
+    trustedLink(article.url, article.title),
+  );
+  overrideOutcome.value = decision.manual?.outcome ?? "";
+  overrideReason.value = decision.manual?.reason ?? "";
+  overrideTags.hidden = overrideOutcome.value !== "exclude";
+  byId("filter-override-tag-options").replaceChildren(
+    ...Object.entries(filterView.exclusionTags).map(([tag, description]) => {
+      const { label, input } = checkChoice(tag, tag, "override-tag");
+      input.checked = decision.manual?.tags.includes(tag) ?? false;
+      label.title = description;
+      return label;
+    }),
+  );
+  overrideError.textContent = "";
+  overrideDialog.showModal();
+}
+
+async function saveFilterOverride(event) {
+  event.preventDefault();
+  if (!overrideTarget || filterActionPending) return;
+  const { sourceId, articleKey, filterRunId } = overrideTarget;
+  const outcome = overrideOutcome.value;
+  const reason = overrideReason.value.trim();
+  const tags =
+    outcome === "exclude"
+      ? [...overrideTags.querySelectorAll("input:checked")].map(
+          (input) => input.value,
+        )
+      : [];
+  if (!reason || (outcome === "exclude" && !tags.length)) {
+    overrideError.textContent = reason
+      ? "請選擇至少一個排除標籤。"
+      : "請填寫改判理由。";
+    (reason ? overrideTags.querySelector("input") : overrideReason).focus();
+    return;
+  }
+
+  const version = runVersion;
+  const save = overrideForm.querySelector("[type=submit]");
+  filterActionPending = true;
+  save.disabled = true;
+  ++filterPollVersion;
+  clearTimeout(filterPollTimer);
+  try {
+    const view = await request(runPath(runId) + "/news-filter/override", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sourceId,
+        articleKey,
+        filterRunId,
+        outcome,
+        reason,
+        tags,
+      }),
+    });
+    if (version !== runVersion) return;
+    filterActionPending = false;
+    overrideDialog.close();
+    displayNewsFilter(view, version);
+    filterOutcome.focus();
+  } catch (error) {
+    if (version !== runVersion) return;
+    filterActionPending = false;
+    overrideError.textContent = error.message;
+    void pollNewsFilter(version);
+  } finally {
+    save.disabled = false;
+  }
 }
 
 const tokenNumber = new Intl.NumberFormat("zh-TW");
@@ -516,6 +627,7 @@ function displayNewsFilter(view, version) {
     drawFilteredArticles();
   }
   updateFilterControls();
+  updateEventControls();
   clearTimeout(filterPollTimer);
   if (view.run?.status === "running") {
     filterPollTimer = setTimeout(() => void pollNewsFilter(version), 800);
@@ -554,6 +666,7 @@ async function changeNewsFilter(action) {
   ++filterPollVersion;
   clearTimeout(filterPollTimer);
   updateFilterControls();
+  updateEventControls();
   try {
     const view = await request(runPath(runId) + "/news-filter/" + action, {
       method: "POST",
@@ -565,6 +678,7 @@ async function changeNewsFilter(action) {
     if (version !== runVersion) return;
     filterActionPending = false;
     updateFilterControls(error.message);
+    updateEventControls();
     if (filterView?.run?.status === "running")
       filterPollTimer = setTimeout(
         () => void pollNewsFilter(version),
@@ -595,7 +709,7 @@ function drawArticles(list, articles, showDecision = false) {
       row.append(date);
     }
     appendArticleTags(row, article);
-    if (showDecision) appendFilterDecision(row, decisionFor(article));
+    if (showDecision) appendFilterDecision(row, article, decisionFor(article));
     return row;
   });
   list.replaceChildren(
@@ -607,10 +721,17 @@ function drawFilteredArticles() {
   const outcome = filterOutcome.value;
   const articles = outcome
     ? filterArticles.filter(
-        (article) => decisionFor(article)?.outcome === outcome,
+        (article) => decisionFor(article)?.effectiveOutcome === outcome,
       )
     : filterArticles;
-  drawArticles(byId("news-filter-articles"), articles, true);
+  const list = byId("news-filter-articles");
+  if (outcome === "pending" && !articles.length) {
+    list.replaceChildren(
+      element("p", "目前沒有待確認、可供人工改判的文章。", "hint"),
+    );
+    return;
+  }
+  drawArticles(list, articles, true);
 }
 
 function displayArticleFilters(articles) {
@@ -811,11 +932,23 @@ async function generateEvents() {
   } finally {
     if (version === runVersion) {
       eventController = undefined;
-      button.disabled = false;
+      updateEventControls();
       if (document.activeElement === stop) button.focus();
       stop.hidden = true;
     }
   }
+}
+
+function updateEventControls() {
+  const run = filterView?.run;
+  const unfinished = !!run && run.status !== "complete";
+  byId("event-filter-status").hidden = !unfinished;
+  byId("generate-events").disabled =
+    !!eventController ||
+    filterActionPending ||
+    !filterView ||
+    unfinished ||
+    (!run && !hasLegacyEventArticles);
 }
 
 function displayResults(run, results) {
@@ -840,12 +973,12 @@ function displayResults(run, results) {
   drawFilteredArticles();
   filterHasArticles = filterArticles.length > 0;
   updateFilterControls();
-  const hasEventArticles = results.items.some(
+  hasLegacyEventArticles = results.items.some(
     (article) =>
       article.publisher?.kind !== "government" || article.contentTags?.length,
   );
-  byId("generate-events").disabled = !hasEventArticles;
-  if (!hasEventArticles) {
+  updateEventControls();
+  if (!hasLegacyEventArticles && !filterHasArticles) {
     byId("event-batch-status").textContent = "這次搜尋沒有可分群的新聞。";
   }
 
@@ -989,6 +1122,8 @@ function selectRun(id, navigation = "push") {
   clearTimeout(pollTimer);
   clearTimeout(filterPollTimer);
   filterView = null;
+  overrideDialog.close();
+  overrideTarget = undefined;
   byId("news-filter-errors").open = false;
   displayNewsFilterErrors([]);
   filterDecisions.clear();
@@ -1002,9 +1137,10 @@ function selectRun(id, navigation = "push") {
   eventController?.abort();
   eventController = undefined;
   hasSavedEvents = false;
+  hasLegacyEventArticles = false;
   runId = id || undefined;
   selectResultView("result-heading");
-  byId("generate-events").disabled = true;
+  updateEventControls();
   byId("generate-events").textContent = "產生事件群";
   byId("stop-events").hidden = true;
   byId("event-log").hidden = true;
@@ -1045,6 +1181,17 @@ for (const action of ["start", "stop", "resume", "rerun"]) {
 }
 filterOutcome.addEventListener("change", drawFilteredArticles);
 byId("generate-events").addEventListener("click", generateEvents);
+overrideOutcome.addEventListener("change", () => {
+  overrideTags.hidden = overrideOutcome.value !== "exclude";
+  overrideError.textContent = "";
+});
+overrideForm.addEventListener("submit", saveFilterOverride);
+byId("cancel-filter-override").addEventListener("click", () => {
+  if (!filterActionPending) overrideDialog.close();
+});
+overrideDialog.addEventListener("cancel", (event) => {
+  if (filterActionPending) event.preventDefault();
+});
 byId("stop-events").addEventListener("click", () => eventController?.abort());
 for (const tab of resultTabs) {
   tab.addEventListener("click", () => selectResultView(tab.id));

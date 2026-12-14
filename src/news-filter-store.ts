@@ -22,6 +22,13 @@ export type FilterDecision = FilterArticleKey & {
   original?: { url: string; readAt: string };
 };
 
+export type ManualFilterDecision = FilterArticleKey & {
+  filterRunId: string;
+  outcome: "keep" | "exclude";
+  reason: string;
+  tags: string[];
+};
+
 type FilterAttemptError = FilterArticleKey & {
   title: string;
   stage: "initial" | "original";
@@ -96,6 +103,20 @@ export function newsFilterStore(
       CHECK ((outcome = 'exclude') = (json_array_length(tags) > 0)),
       CHECK ((original_url IS NULL) = (original_read_at IS NULL))
     );
+    CREATE TABLE IF NOT EXISTS news_filter_overrides (
+      search_run_id TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      article_key TEXT NOT NULL,
+      filter_run_id TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('keep', 'exclude')),
+      reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+      tags TEXT NOT NULL CHECK (json_valid(tags) AND json_type(tags) = 'array'),
+      decided_at TEXT NOT NULL,
+      ai_decision TEXT NOT NULL CHECK (json_valid(ai_decision)),
+      PRIMARY KEY (search_run_id, source_id, article_key, filter_run_id),
+      FOREIGN KEY (search_run_id, filter_run_id) REFERENCES news_filter_runs(search_run_id, id),
+      CHECK ((outcome = 'exclude') = (json_array_length(tags) > 0))
+    );
   `);
 
   transaction(() => {
@@ -132,9 +153,16 @@ export function newsFilterStore(
     return db
       .prepare(
         `
-      SELECT decision.*, run.rules ->> '$.version' AS rule_version
+      SELECT decision.*, run.rules ->> '$.version' AS rule_version,
+        manual.outcome AS manual_outcome, manual.reason AS manual_reason,
+        manual.tags AS manual_tags, manual.decided_at AS manual_decided_at
       FROM news_filter_decisions AS decision
       JOIN news_filter_runs AS run ON run.id = decision.filter_run_id
+      LEFT JOIN news_filter_overrides AS manual
+        ON manual.search_run_id = decision.search_run_id
+        AND manual.source_id = decision.source_id
+        AND manual.article_key = decision.article_key
+        AND manual.filter_run_id = decision.filter_run_id
       WHERE decision.search_run_id = ?
       ORDER BY decision.source_id, decision.article_key
     `,
@@ -161,6 +189,17 @@ export function newsFilterStore(
                 readAt: String(row.original_read_at),
               },
         decidedAt: String(row.decided_at),
+        manual:
+          row.manual_outcome === null
+            ? undefined
+            : {
+                outcome: row.manual_outcome as ManualFilterDecision["outcome"],
+                reason: String(row.manual_reason),
+                tags: JSON.parse(String(row.manual_tags)) as string[],
+                decidedAt: String(row.manual_decided_at),
+              },
+        effectiveOutcome: (row.manual_outcome ??
+          row.outcome) as FilterDecision["outcome"],
       }));
   }
 
@@ -180,6 +219,51 @@ export function newsFilterStore(
   return {
     latest,
     decisions,
+    saveOverride(
+      searchRunId: string,
+      {
+        sourceId,
+        articleKey,
+        filterRunId,
+        outcome,
+        reason,
+        tags,
+      }: ManualFilterDecision,
+    ) {
+      return (
+        db
+          .prepare(
+            `
+          INSERT INTO news_filter_overrides (
+            search_run_id, source_id, article_key, filter_run_id, outcome,
+            reason, tags, decided_at, ai_decision
+          )
+          SELECT search_run_id, source_id, article_key, filter_run_id, ?, ?, ?, ?,
+            json_object(
+              'outcome', outcome, 'pendingReason', pending_reason, 'reason', reason,
+              'evidence', json(evidence), 'originalUrl', original_url,
+              'originalReadAt', original_read_at, 'decidedAt', decided_at
+            )
+          FROM news_filter_decisions
+          WHERE search_run_id = ? AND source_id = ? AND article_key = ?
+            AND filter_run_id = ? AND outcome = 'pending'
+          ON CONFLICT (search_run_id, source_id, article_key, filter_run_id) DO UPDATE SET
+            outcome = excluded.outcome, reason = excluded.reason, tags = excluded.tags,
+            decided_at = excluded.decided_at
+        `,
+          )
+          .run(
+            outcome,
+            reason,
+            JSON.stringify(tags),
+            new Date().toISOString(),
+            searchRunId,
+            sourceId,
+            articleKey,
+            filterRunId,
+          ).changes !== 0
+      );
+    },
     begin(
       searchRunId: string,
       action: "start" | "resume" | "rerun",

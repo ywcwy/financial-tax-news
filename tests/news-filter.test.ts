@@ -87,6 +87,7 @@ async function fixture(
       id = runId,
       action?: string,
       status = action ? 202 : 200,
+      body?: unknown,
     ) {
       const response = await fetch(
         base +
@@ -94,13 +95,21 @@ async function fixture(
           id +
           "/news-filter" +
           (action ? "/" + action : ""),
-        action ? { method: "POST" } : {},
+        action ? { method: "POST", body: JSON.stringify(body) } : {},
       );
       assert.equal(response.status, status);
       return response.json();
     }
     return {
       request,
+      async events(method: "GET" | "POST", status = 200) {
+        const response = await fetch(
+          base + "/search-runs/" + runId + "/news-events",
+          { method },
+        );
+        assert.equal(response.status, status);
+        return response.json();
+      },
       async results() {
         const response = await fetch(
           base + "/search-runs/" + runId + "/results?news-filter",
@@ -205,6 +214,130 @@ test(
       service = await serve({});
       assert.deepEqual(await service.request(), view);
     } finally {
+      await service.close();
+    }
+  },
+);
+
+test(
+  "saves manual decisions per search and uses only effective keeps after filtering",
+  { timeout: 5000 },
+  async (t) => {
+    const { runId, otherId, serve } = await fixture(t, [
+      "待確認後排除",
+      "待確認的官方解釋",
+      "AI 保留",
+      "仍待確認",
+    ]);
+    const rerun = deferred<void>();
+    let rerunning = false;
+    const embedded: string[] = [];
+    const options: Parameters<typeof createSearchServer>[2] = {
+      async newsClassifier({ title }) {
+        if (rerunning) await rerun.promise;
+        return title === "AI 保留"
+          ? { outcome: "keep", reason: "具體申報義務。" }
+          : { outcome: "exclude", reason: "找不到適用標籤。" };
+      },
+      embeddings: {
+        model: "test",
+        async embed(text) {
+          embedded.push(text);
+          return [1, 0];
+        },
+      },
+    };
+    let service = await serve(options);
+    const urls = (batch: { groups: { articles: { url: string }[] }[] }) =>
+      batch.groups
+        .flatMap(({ articles }) => articles.map(({ url }) => url))
+        .sort();
+    try {
+      await service.request(otherId, "start");
+      await service.request(runId, "start");
+      const initial = await service.until("complete");
+      const key = (i: number) => ({
+        articleKey: origin + "/" + i,
+        sourceId: i % 2 ? "government" : "media",
+        filterRunId: initial.run.id,
+      });
+      const save = (body: unknown, status = 200, id = runId) =>
+        service.request(id, "override", status, body);
+      const keep = {
+        ...key(1),
+        outcome: "keep",
+        reason: "  原文明列申報義務。  ",
+        tags: [],
+      };
+      const exclude = {
+        ...key(0),
+        outcome: "exclude",
+        reason: "主文討論投資報酬。",
+        tags: ["市場行情與投資"],
+      };
+
+      const previousBatch = await service.events("POST");
+      assert.deepEqual(urls(previousBatch), [origin + "/2"]);
+      await save({ ...exclude, tags: [] }, 400);
+      await save({ ...exclude, tags: ["未知標籤"] }, 400);
+      await save({ ...keep, reason: " " }, 400);
+      await save({ ...keep, ...key(2) }, 409);
+      await save(keep, 409, otherId);
+      const saved = await save(keep);
+      const decision = saved.decisions.find(
+        ({ articleKey }: { articleKey: string }) =>
+          articleKey === keep.articleKey,
+      );
+      assert.equal(decision.outcome, "pending");
+      assert.equal(decision.reason, "找不到適用標籤。");
+      assert.equal(decision.effectiveOutcome, "keep");
+      assert.deepEqual(decision.manual, {
+        outcome: "keep",
+        reason: "原文明列申報義務。",
+        tags: [],
+        decidedAt: new Date(decision.manual.decidedAt).toISOString(),
+      });
+      const both = await save(exclude);
+      const excluded = both.decisions.find(
+        ({ articleKey }: { articleKey: string }) =>
+          articleKey === exclude.articleKey,
+      );
+      assert.equal(excluded.effectiveOutcome, "exclude");
+      assert.deepEqual(excluded.manual.tags, exclude.tags);
+      const other = await service.request(otherId);
+      assert.ok(
+        other.decisions.some(
+          (item: typeof decision) =>
+            item.articleKey === keep.articleKey &&
+            item.effectiveOutcome === "pending" &&
+            !item.manual,
+        ),
+      );
+      assert.deepEqual(await service.events("GET"), previousBatch);
+
+      await service.close();
+      service = await serve(options);
+      assert.deepEqual(await service.request(), both);
+      const updatedBatch = await service.events("POST");
+      assert.deepEqual(urls(updatedBatch), [origin + "/1", origin + "/2"]);
+      assert.equal(embedded.length, 2);
+      assert.ok(embedded.some((input) => input.includes("待確認的官方解釋")));
+
+      rerunning = true;
+      await service.request(runId, "rerun");
+      const during = await service.request();
+      assert.deepEqual(during.decisions, both.decisions);
+      await service.events("POST", 409);
+      assert.deepEqual(await service.events("GET"), updatedBatch);
+      rerun.resolve();
+      const latest = await service.until("complete");
+      assert.ok(
+        latest.decisions.every((item: typeof decision) => !item.manual),
+      );
+      await save(keep, 409);
+      assert.deepEqual(urls(await service.events("POST")), [origin + "/2"]);
+    } finally {
+      rerun.resolve();
       await service.close();
     }
   },

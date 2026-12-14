@@ -137,6 +137,8 @@ CLI 與 HTTP 共用[搜尋執行模組](src/search-runs.ts)，由該模組依[�
 
 停止或失敗時，已保存的判定保留。「錯誤紀錄」保存在共用 SQLite 的 `news_filter_errors`，可查閱目前這輪失敗嘗試的文章、階段、錯誤類型、Gemini HTTP 狀態碼及重試結果。「繼續篩選」沿用該輪的規則，只處理該輪尚未完成的文章。「重新篩選全部」使用現行規則重判每篇文章。
 
+AI 判為「待確認」的文章可以開啟原文，再按「人工改判」，選擇「保留」或「明確排除」並填寫理由。明確排除須至少選一個排除標籤。重新開啟這次搜尋時，可以查閱人工判定、改判時間和原 AI 判定。人工改判只在這次搜尋生效，直到重新篩選產生該篇的新 AI 判定。
+
 | 方法與路徑 | 用途 |
 | ---------- | ---- |
 | `GET /search-runs/<runId>/news-filter` | 讀取最新篩選狀態及各篇目前判定 |
@@ -144,10 +146,13 @@ CLI 與 HTTP 共用[搜尋執行模組](src/search-runs.ts)，由該模組依[�
 | `POST /search-runs/<runId>/news-filter/stop` | 停止篩選 |
 | `POST /search-runs/<runId>/news-filter/resume` | 繼續中斷的篩選 |
 | `POST /search-runs/<runId>/news-filter/rerun` | 使用現行規則重新篩選全部 |
+| `POST /search-runs/<runId>/news-filter/override` | 儲存人工改判，傳入 `sourceId`、`articleKey`、`filterRunId`、`outcome`（`keep` 或 `exclude`）、`reason` 和 `tags` |
 
 ### 新聞事件分群 API
 
 在歷史查詢選好一筆搜尋後，切到「事件分群」頁籤，再按「產生事件群」。網頁使用 `POST /search-runs/<runId>/news-events`，只分群這次搜尋結果中的新聞。「本次搜尋」保留原有逐篇列表與標籤篩選。「事件分群」顯示代表文章及可展開的其他報導，各篇保留自己的標籤。SQLite 保存每筆搜尋最後一次成功的分群結果及可重用的向量。再次開啟這筆搜尋時，網頁透過 `GET /search-runs/<runId>/news-events` 直接載入已存結果，也可以按「重新分群」更新。取消或失敗時會保留上次完成的結果。
+
+已執行過新聞篩選的搜尋，須等最新一輪篩選完成才能產生事件群。分群只納入有效判定為「保留」的文章，包括人工改判為保留的文章。改判後可按「重新分群」，把最新判定套用到事件群。
 
 「分群紀錄」會逐篇顯示是否重用快取向量或請求新向量，並在完成後顯示統計。按「停止分群」會取消當次工作，已寫入快取的向量可在下次重用。分群會顯示向量模型、實際請求次數及 Gemini 有回報的輸入 token。重用或共用向量的文章另列於快取統計。API 呼叫端可加上 `Accept: application/x-ndjson` 接收逐行 JSON 進度和 `usage` 紀錄，完成結果也包含 `embeddingUsage` 和 `modelUsage`。
 
@@ -159,7 +164,7 @@ curl http://127.0.0.1:3000/news-events \
   -d '{"start":"2026-12-04","end":"2026-12-08","sourceIds":["mof-news","money-udn-news"],"threshold":0.15}'
 ```
 
-`threshold` 是允許合併的最大 cosine distance，範圍為 0 至 2，預設暫定為 0.15。官方發布內容須至少有一個已儲存的內容標籤。服務優先使用來源摘要，再嘗試讀取允許存取的原文導言。分群請求將每篇的標題與可用導言送到 Gemini，並依模型與輸入內容在 SQLite 快取向量。 [Gemini embedding 文件](https://ai.google.dev/gemini-api/docs/embeddings)
+`threshold` 是允許合併的最大 cosine distance，範圍為 0 至 2，預設暫定為 0.15。從跨搜尋批次或尚未執行篩選的搜尋產生事件群時，官方發布內容須至少有一個已儲存的內容標籤。服務優先使用來源摘要，再嘗試讀取允許存取的原文導言。分群請求將每篇的標題與可用導言送到 Gemini，並依模型與輸入內容在 SQLite 快取向量。 [Gemini embedding 文件](https://ai.google.dev/gemini-api/docs/embeddings)
 
 回傳 `model`、`window`、`sourceIds`、`threshold` 和 `groups`。每群包含 `representative` 與 `articles`，其中各篇保有 `url` 和 `contentTags`。`titleOnly: true` 表示僅使用標題，單篇事件也會回傳。未設定金鑰時回傳 `503`，無法取得有效向量時回傳 `502`。再次請求會重用已成功快取的向量。
 

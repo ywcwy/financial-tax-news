@@ -37,12 +37,14 @@ h2 {
 
 input,
 select,
+textarea,
 button {
   font: inherit;
 }
 
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 button:focus-visible,
 a:focus-visible,
 summary:focus-visible {
@@ -157,7 +159,8 @@ label {
 }
 
 input:not([type="checkbox"]),
-select {
+select,
+textarea {
   display: block;
   width: 100%;
   margin-top: 4px;
@@ -673,6 +676,61 @@ input[type="checkbox"] {
   border-radius: 999px;
   background: #e8f0e8;
   font-size: 0.78rem;
+}
+
+.decision-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+}
+
+#filter-override {
+  width: min(34rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: inherit;
+}
+
+#filter-override::backdrop {
+  background: rgb(22 37 28 / 45%);
+}
+
+#filter-override-form {
+  display: grid;
+  gap: 0.85rem;
+}
+
+#filter-override-form textarea {
+  resize: vertical;
+}
+
+#filter-override-tags {
+  margin: 0;
+}
+
+#filter-override-tag-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.55rem;
+  margin-top: 0.6rem;
+}
+
+.override-tag {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+#filter-override-error {
+  color: #a12d20;
+}
+
+#filter-override-error:empty {
+  display: none;
 }
 
 .model-usage {
