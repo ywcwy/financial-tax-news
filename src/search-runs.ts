@@ -304,6 +304,7 @@ export function openSearchRuns(
       return submitPrepared({ ...prepared, mediaTopics }, { exportDirectory });
     },
     submitPrepared,
+    newsFilter: store.newsFilter,
     listRuns: store.listRuns,
     getRun: store.getRun,
     getArtifacts: store.getArtifacts,

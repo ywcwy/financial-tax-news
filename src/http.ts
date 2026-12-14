@@ -22,6 +22,21 @@ import {
 
 import { publicationKey } from "./publications.ts";
 import { publicationSourceId } from "./publication-sources.ts";
+import {
+  newsFilter,
+  publisherArticleReader,
+  type FilterArticleReader,
+  type NewsClassifier,
+} from "./news-filter.ts";
+import { filterArticleId } from "./news-filter-store.ts";
+import { newsFilterRules, type NewsFilterRules } from "./news-filter-rules.ts";
+
+function articleIdentity(item: ReturnType<typeof resultView>["items"][number]) {
+  return {
+    sourceId: publicationSourceId(item.source) ?? item.source?.id ?? "legacy",
+    articleKey: publicationKey(item.url) ?? item.url,
+  };
+}
 
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -92,7 +107,18 @@ export function createSearchServer(
   {
     outputDirectory = "output",
     embeddings,
-  }: { outputDirectory?: string; embeddings?: NewsEmbeddings } = {},
+    newsClassifier,
+    readFilterArticle,
+    filterRules = newsFilterRules,
+    filterTimeoutMs,
+  }: {
+    outputDirectory?: string;
+    embeddings?: NewsEmbeddings;
+    newsClassifier?: NewsClassifier;
+    readFilterArticle?: FilterArticleReader;
+    filterRules?: NewsFilterRules;
+    filterTimeoutMs?: number;
+  } = {},
 ) {
   mkdirSync(directory, { recursive: true });
   const catalog = sources ?? [
@@ -121,6 +147,24 @@ export function createSearchServer(
     embeddings,
   });
   const history = searchHistory(outputDirectory, runs);
+  runs.newsFilter.recoverInterrupted();
+  const defaultBodyReader = publisherArticleReader();
+  const bodyReaders = new Map(
+    catalog.map((source) => [source.id, source.createArticleBodyReader?.()]),
+  );
+  const filter = newsFilter(
+    runs.newsFilter,
+    filterRules,
+    newsClassifier,
+    readFilterArticle ??
+      ((url, title, signal, sourceUrl, sourceId) => {
+        const read = bodyReaders.get(sourceId);
+        return read
+          ? read(url, title, signal)
+          : defaultBodyReader(url, title, signal, sourceUrl, sourceId);
+      }),
+    filterTimeoutMs,
+  );
   let active: { id: string; completion: Promise<unknown> } | undefined;
   let latestLog: { runId: string; messages: string[] } | undefined;
   const pendingBatches = new Set<Promise<unknown>>();
@@ -160,6 +204,9 @@ export function createSearchServer(
       signal,
       onProgress: streaming
         ? (message) => write({ type: "progress", message })
+        : undefined,
+      onUsage: streaming
+        ? (modelUsage) => write({ type: "usage", modelUsage })
         : undefined,
     });
     pendingBatches.add(batch);
@@ -311,6 +358,61 @@ export function createSearchServer(
       return sendJson(response, 202, runs.getRun(runId));
     }
 
+    const filterMatch = path?.match(
+      new RegExp(
+        `^/search-runs/(${runIdPattern})/news-filter(?:/(start|resume|rerun|stop))?$`,
+      ),
+    );
+    if (filterMatch) {
+      const [, id, action] = filterMatch;
+      const found = history.getRun(id);
+      if (!found) throw new RequestError(404, "找不到這次搜尋。");
+      if (request.method === "GET" && !action) {
+        return sendJson(response, 200, filter.view(id));
+      }
+      if (request.method === "POST" && action === "stop") {
+        if (!filter.stop(id))
+          throw new RequestError(409, "目前沒有執行中的篩選。");
+        return sendJson(response, 202, filter.view(id));
+      }
+      if (
+        request.method === "POST" &&
+        (action === "start" || action === "resume" || action === "rerun")
+      ) {
+        if (!newsClassifier)
+          throw new RequestError(503, "尚未設定新聞篩選的 Gemini API 金鑰。");
+        if (found.run.status === "running" || !found.artifacts) {
+          throw new RequestError(409, "這次搜尋沒有可供篩選的已保存結果。");
+        }
+        const snapshot = resultView(
+          found.artifacts.json,
+          [],
+          found.run.sources,
+        );
+        const articles = new Map(
+          snapshot.items.map((item) => {
+            const key = articleIdentity(item);
+            return [
+              filterArticleId(key),
+              {
+                ...key,
+                title: item.title,
+                summary: item.description?.trim() || undefined,
+                url: item.url,
+                sourceUrl: item.source?.url,
+              },
+            ];
+          }),
+        );
+        if (!articles.size)
+          throw new RequestError(409, "這次搜尋沒有可篩選的新聞。");
+        if (!filter.start(id, action, [...articles.values()])) {
+          throw new RequestError(409, "目前的篩選狀態無法執行這項操作。");
+        }
+        return sendJson(response, 202, filter.view(id));
+      }
+    }
+
     const match = path?.match(
       new RegExp(
         `^/search-runs/(${runIdPattern})(?:/(search-report\\.md|search-results\\.json|results|news-events))?$`,
@@ -396,12 +498,23 @@ export function createSearchServer(
         });
       if (file === "results") {
         const hits = runs.getPublicationHits(id);
-        if (artifacts || hits.length)
-          return sendJson(
-            response,
-            200,
-            resultView(artifacts?.json, hits, run.sources),
-          );
+        if (artifacts || hits.length) {
+          const results = resultView(artifacts?.json, hits, run.sources);
+          if (
+            new URL(request.url!, "http://localhost").searchParams.has(
+              "news-filter",
+            )
+          ) {
+            return sendJson(response, 200, {
+              ...results,
+              items: results.items.map((item) => ({
+                ...item,
+                ...articleIdentity(item),
+              })),
+            });
+          }
+          return sendJson(response, 200, results);
+        }
       }
       if (!artifacts) {
         throw new RequestError(
@@ -434,11 +547,11 @@ export function createSearchServer(
     });
   });
   server.once("close", () => {
-    if (active || pendingBatches.size) {
-      void Promise.allSettled([active?.completion, ...pendingBatches]).then(
-        () => runs.close(),
-      );
-    } else runs.close();
+    void Promise.allSettled([
+      active?.completion,
+      ...pendingBatches,
+      filter.close(),
+    ]).then(() => runs.close());
   });
   return server;
 }

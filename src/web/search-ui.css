@@ -285,23 +285,25 @@ input[type="checkbox"] {
   font-weight: 700;
 }
 .primary {
-  border: 0;
+  border: 1px solid #b5cdbf;
   border-radius: 8px;
   width: 100%;
-  background: var(--accent);
-  color: #fff;
+  background: #e7f1e9;
+  color: #204d3e;
   padding: 11px 16px;
   font-weight: 700;
   cursor: pointer;
 }
 
-.primary:hover,
+.primary:not(:disabled):hover,
 .primary:focus-visible {
-  background: #174c3c;
+  background: #d9eade;
 }
 
 .primary:disabled {
-  background: #687a72;
+  border-color: var(--line);
+  background: #f1f4f0;
+  color: var(--muted);
   cursor: default;
 }
 
@@ -584,19 +586,19 @@ input[type="checkbox"] {
   font-size: 0.76rem;
 }
 
-.follow-up {
+.result-notes {
   border-top: 1px solid var(--line);
   padding-top: 13px;
   margin-top: 13px;
 }
 
-.follow-up summary {
+.result-notes summary {
   cursor: pointer;
   font-weight: 680;
   color: #794315;
 }
 
-.follow-up ul {
+.result-notes ul {
   padding-inline-start: 20px;
   font-size: 0.87rem;
   line-height: 1.7;
@@ -616,4 +618,65 @@ input[type="checkbox"] {
   .card {
     padding: 16px;
   }
+}
+
+.news-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.65rem;
+  margin-block: 1rem 0.5rem;
+}
+
+.news-filter-controls label {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.article .article-decision {
+  margin-top: 0.5rem;
+  font-weight: 650;
+}
+
+.decision-panel {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.65rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8faf7;
+}
+
+.decision-panel .article-decision {
+  margin-top: 0;
+}
+
+.decision-note {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.decision-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.decision-tag {
+  padding: 0.15rem 0.55rem;
+  border: 1px solid #d3dfd5;
+  border-radius: 999px;
+  background: #e8f0e8;
+  font-size: 0.78rem;
+}
+
+.model-usage {
+  margin-block: 0.4rem 0.85rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }

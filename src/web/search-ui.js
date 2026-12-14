@@ -44,6 +44,27 @@ let eventController;
 let hasSavedEvents = false;
 let pollTimer;
 let historyRuns = [];
+let filterPollTimer;
+let filterPollVersion = 0;
+let filterView = null;
+let filterDecisions = new Map();
+let filterActionPending = false;
+let filterHasArticles = false;
+let filterArticles = [];
+const resultTabs = [...byId("result-tabs").querySelectorAll("[role=tab]")];
+const filterOutcome = byId("news-filter-outcome");
+const filterLabels = { keep: "保留", exclude: "明確排除", pending: "待確認" };
+const filterEvidenceLabels = {
+  title: "標題",
+  summary: "已有摘要",
+  original: "原文正文",
+};
+
+function decisionFor(article) {
+  return filterDecisions.get(
+    JSON.stringify([article.sourceId, article.articleKey]),
+  );
+}
 const expandedSources = new Set();
 
 function element(tag, text, className) {
@@ -256,6 +277,7 @@ function partialSourceDetails(run, source, status, index) {
       (entry) => entry.dataset.sourceId === source.id,
     );
     if (item) {
+      selectResultView("result-heading");
       byId("follow-up").open = true;
       item.focus();
     }
@@ -331,7 +353,227 @@ function displayRun(run) {
   if (focusedId) byId(focusedId)?.focus({ preventScroll: true });
 }
 
-function drawArticles(articles) {
+function appendFilterDecision(row, decision) {
+  const label = decision ? filterLabels[decision.outcome] : "尚未篩選";
+  const status = element("p", label, "article-decision");
+  if (!decision) {
+    row.append(status);
+    return;
+  }
+  const panel = element("div", undefined, "decision-panel");
+  row.append(panel);
+  panel.append(status);
+  if (decision.pendingReason) {
+    status.append(
+      decision.pendingReason === "no_exclusion_tag"
+        ? " · 沒有適用的排除標籤"
+        : " · 資料不足",
+    );
+  }
+  panel.append(element("p", decision.reason, "decision-note"));
+  if (decision.tags.length) {
+    const tags = element("p", undefined, "decision-tags");
+    tags.append(
+      ...decision.tags.map((tag) => element("span", tag, "decision-tag")),
+    );
+    panel.append(tags);
+  }
+  const evidence = decision.evidence
+    .map((kind) => filterEvidenceLabels[kind])
+    .join("、");
+  const details = element(
+    "p",
+    `依據：${evidence} · 規則版本 ${decision.ruleVersion}`,
+    "decision-note",
+  );
+  if (decision.original) {
+    details.append(
+      " · ",
+      trustedLink(decision.original.url, "補讀原文"),
+      " · " + runDate.format(new Date(decision.original.readAt)),
+    );
+  }
+  panel.append(details);
+}
+
+const tokenNumber = new Intl.NumberFormat("zh-TW");
+
+function displayModelUsage(node, usage, fallbackModel) {
+  node.hidden = !usage && !fallbackModel;
+  const models = usage?.models?.length
+    ? usage.models.join("、")
+    : fallbackModel;
+  const parts = models ? [`模型 ${models}`] : [];
+  if (usage) {
+    parts.push(`AI 請求 ${tokenNumber.format(usage.requests)} 次`);
+    if (usage.retries)
+      parts.push(`重試 ${tokenNumber.format(usage.retries)} 次`);
+    const fields = [
+      ["inputTokens", "輸入"],
+      ["outputTokens", "輸出"],
+      ["thinkingTokens", "推理"],
+      ["cachedInputTokens", "快取輸入"],
+      ["totalTokens", "總計"],
+      ["peakInputTokens", "最大單次輸入"],
+      ["inputTokenLimit", "模型單次輸入上限"],
+    ];
+    for (const [key, label] of fields) {
+      if (usage[key] !== undefined)
+        parts.push(`${label} ${tokenNumber.format(usage[key])} tokens`);
+    }
+    if (usage.requests > 0 && usage.reportedRequests === 0) {
+      parts.push("尚無 token 回報");
+    } else if (usage.reportedRequests < usage.requests) {
+      parts.push(
+        `${usage.reportedRequests} / ${usage.requests} 次請求有 token 回報`,
+      );
+    }
+  } else if (fallbackModel) {
+    parts.push("這次分群未記錄 token 用量");
+  }
+  node.textContent = parts.join(" · ");
+}
+
+function updateFilterControls(message) {
+  const run = filterView?.run;
+  const running = run?.status === "running";
+  const canResume = ["failed", "stopped"].includes(run?.status);
+  const actions = [
+    ["start-news-filter", !run, !filterHasArticles],
+    ["stop-news-filter", running, false],
+    ["resume-news-filter", canResume, false],
+    ["rerun-news-filter", !!run && !running, !filterHasArticles],
+  ];
+  for (const [id, shown, disabled] of actions) {
+    byId(id).hidden = !shown;
+    byId(id).disabled = disabled || filterActionPending;
+  }
+  let status = "";
+  if (run) {
+    const state = {
+      running: "篩選中",
+      complete: "篩選完成",
+      stopped: "已停止",
+      failed: "篩選失敗",
+    };
+    status = [
+      `${state[run.status]} · ${run.completed} / ${run.total} 篇`,
+      run.stopReason,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  const node = byId("news-filter-status");
+  if (node.textContent !== (message ?? status))
+    node.textContent = message ?? status;
+  displayModelUsage(byId("news-filter-model-usage"), run?.modelUsage);
+}
+
+function displayNewsFilterErrors(errors) {
+  const panel = byId("news-filter-errors");
+  panel.hidden = errors.length === 0;
+  byId("news-filter-errors-summary").textContent =
+    `錯誤紀錄 · ${errors.length} 次`;
+  byId("news-filter-error-items").replaceChildren(
+    ...errors.map((error) => {
+      const stage = error.stage === "original" ? "補讀後判讀" : "初次判讀";
+      const retryResult =
+        error.retryResult === "recovered"
+          ? "重試成功"
+          : error.retryResult === "failed"
+            ? "重試仍失敗"
+            : "";
+      return element(
+        "li",
+        [
+          runDate.format(new Date(error.occurredAt)),
+          error.title,
+          `${stage} · 第 ${error.attempt} 次嘗試`,
+          error.reason,
+          retryResult,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      );
+    }),
+  );
+}
+
+function displayNewsFilter(view, version) {
+  const changed =
+    JSON.stringify(filterView?.decisions) !== JSON.stringify(view.decisions);
+  if (JSON.stringify(filterView?.errors) !== JSON.stringify(view.errors)) {
+    displayNewsFilterErrors(view.errors ?? []);
+  }
+  filterView = view;
+  if (changed) {
+    filterDecisions = new Map(
+      view.decisions.map((decision) => [
+        JSON.stringify([decision.sourceId, decision.articleKey]),
+        decision,
+      ]),
+    );
+    drawFilteredArticles();
+  }
+  updateFilterControls();
+  clearTimeout(filterPollTimer);
+  if (view.run?.status === "running") {
+    filterPollTimer = setTimeout(() => void pollNewsFilter(version), 800);
+  }
+}
+
+async function pollNewsFilter(version) {
+  const pollVersion = ++filterPollVersion;
+  try {
+    const view = await request(runPath(runId) + "/news-filter");
+    if (
+      version === runVersion &&
+      pollVersion === filterPollVersion &&
+      !filterActionPending
+    )
+      displayNewsFilter(view, version);
+  } catch (error) {
+    if (
+      version !== runVersion ||
+      pollVersion !== filterPollVersion ||
+      filterActionPending
+    )
+      return;
+    updateFilterControls(error.message);
+    filterPollTimer = setTimeout(
+      () => void pollNewsFilter(version),
+      runPollIntervalMs,
+    );
+  }
+}
+
+async function changeNewsFilter(action) {
+  if (!runId || filterActionPending) return;
+  const version = runVersion;
+  filterActionPending = true;
+  ++filterPollVersion;
+  clearTimeout(filterPollTimer);
+  updateFilterControls();
+  try {
+    const view = await request(runPath(runId) + "/news-filter/" + action, {
+      method: "POST",
+    });
+    if (version !== runVersion) return;
+    filterActionPending = false;
+    displayNewsFilter(view, version);
+  } catch (error) {
+    if (version !== runVersion) return;
+    filterActionPending = false;
+    updateFilterControls(error.message);
+    if (filterView?.run?.status === "running")
+      filterPollTimer = setTimeout(
+        () => void pollNewsFilter(version),
+        runPollIntervalMs,
+      );
+  }
+}
+
+function drawArticles(list, articles, showDecision = false) {
   const rows = articles.map((article) => {
     const row = element("article", undefined, "article");
     const title = element("h3");
@@ -353,24 +595,30 @@ function drawArticles(articles) {
       row.append(date);
     }
     appendArticleTags(row, article);
+    if (showDecision) appendFilterDecision(row, decisionFor(article));
     return row;
   });
-  byId("articles").replaceChildren(
+  list.replaceChildren(
     ...(rows.length ? rows : [element("p", "沒有符合的搜尋結果。", "hint")]),
   );
 }
 
+function drawFilteredArticles() {
+  const outcome = filterOutcome.value;
+  const articles = outcome
+    ? filterArticles.filter(
+        (article) => decisionFor(article)?.outcome === outcome,
+      )
+    : filterArticles;
+  drawArticles(byId("news-filter-articles"), articles, true);
+}
+
 function displayArticleFilters(articles) {
-  const eligibleArticles = articles
-    .filter(
-      (article) =>
-        article.publisher?.kind !== "government" || article.contentTags?.length,
-    )
-    .map((article) => ({
-      article,
-      tags: [...(article.keywords ?? []), ...(article.contentTags ?? [])],
-    }));
-  const tags = [...new Set(eligibleArticles.flatMap(({ tags }) => tags))].sort(
+  const taggedArticles = articles.map((article) => ({
+    article,
+    tags: [...(article.keywords ?? []), ...(article.contentTags ?? [])],
+  }));
+  const tags = [...new Set(taggedArticles.flatMap(({ tags }) => tags))].sort(
     (a, b) => a.localeCompare(b, "zh-Hant-TW"),
   );
   const selected = new Set(tags);
@@ -378,12 +626,12 @@ function displayArticleFilters(articles) {
   const count = byId("result-count");
 
   function renderArticles() {
-    const matches = eligibleArticles
+    const matches = taggedArticles
       .filter(
         ({ tags }) => !tags.length || tags.some((tag) => selected.has(tag)),
       )
       .map(({ article }) => article);
-    drawArticles(matches);
+    drawArticles(byId("articles"), matches);
     count.textContent = matches.length + " 筆新聞";
   }
 
@@ -402,7 +650,6 @@ function displayArticleFilters(articles) {
   );
   filters.hidden = !tags.length;
   renderArticles();
-  return eligibleArticles.length;
 }
 
 function appendArticleTags(row, article) {
@@ -419,12 +666,9 @@ function appendArticleTags(row, article) {
   }
 }
 
-function selectResultView(grouped) {
-  for (const [id, selected] of [
-    ["result-heading", !grouped],
-    ["events-after", grouped],
-  ]) {
-    const tab = byId(id);
+function selectResultView(id) {
+  for (const tab of resultTabs) {
+    const selected = tab.id === id;
     tab.setAttribute("aria-selected", String(selected));
     tab.tabIndex = selected ? 0 : -1;
     byId(tab.getAttribute("aria-controls")).hidden = !selected;
@@ -445,7 +689,11 @@ function eventArticle(article, representative) {
   return row;
 }
 
-function displayEventBatch({ groups, embeddingUsage }, restored = false) {
+function displayEventBatch(
+  { groups, embeddingUsage, modelUsage, model },
+  restored = false,
+) {
+  displayModelUsage(byId("event-model-usage"), modelUsage, model);
   hasSavedEvents = true;
   byId("generate-events").textContent = "重新分群";
   const count = groups.reduce((sum, group) => sum + group.articles.length, 0);
@@ -491,7 +739,7 @@ function appendEventLog(message) {
   if (following) log.scrollTop = log.scrollHeight;
 }
 
-async function readEventStream(path, signal, onProgress) {
+async function readEventStream(path, signal, onProgress, onUsage) {
   const response = await fetch(path, {
     method: "POST",
     headers: { Accept: "application/x-ndjson" },
@@ -510,8 +758,9 @@ async function readEventStream(path, signal, onProgress) {
     pending = lines.pop();
     for (const line of lines) {
       if (!line) continue;
-      const { type, message, result } = JSON.parse(line);
+      const { type, message, result, modelUsage } = JSON.parse(line);
       if (type === "progress") onProgress(message);
+      if (type === "usage") onUsage(modelUsage);
       if (type === "error") throw new Error(message);
       if (type === "result") return result;
     }
@@ -526,12 +775,13 @@ async function generateEvents() {
   const stop = byId("stop-events");
   const controller = new AbortController();
   eventController = controller;
-  selectResultView(true);
+  selectResultView("events-after");
   button.disabled = true;
   stop.hidden = false;
   byId("event-log").hidden = false;
   byId("event-log").open = true;
   byId("event-log-lines").replaceChildren();
+  displayModelUsage(byId("event-model-usage"));
   byId("event-batch-status").textContent = hasSavedEvents
     ? "正在重新分群…下方為上次完成的結果。"
     : "正在產生事件群…";
@@ -541,6 +791,10 @@ async function generateEvents() {
       controller.signal,
       (message) => {
         if (version === runVersion) appendEventLog(message);
+      },
+      (usage) => {
+        if (version === runVersion)
+          displayModelUsage(byId("event-model-usage"), usage);
       },
     );
     if (version === runVersion) displayEventBatch(result);
@@ -581,7 +835,15 @@ function displayResults(run, results) {
       "共 " + (totals.get(total.dataset.sourceTotal) ?? 0) + " 筆新聞";
     total.hidden = false;
   }
-  const eligibleCount = displayArticleFilters(results.items);
+  displayArticleFilters(results.items);
+  filterArticles = results.items;
+  drawFilteredArticles();
+  filterHasArticles = results.items.length > 0;
+  updateFilterControls();
+  const eligibleCount = results.items.some(
+    (article) =>
+      article.publisher?.kind !== "government" || article.contentTags?.length,
+  );
   byId("generate-events").disabled = eligibleCount === 0;
   if (!eligibleCount) {
     byId("event-batch-status").textContent = "這次搜尋沒有可分群的新聞。";
@@ -693,16 +955,17 @@ async function loadRun(id, version, refreshHistory = false) {
     }
     if (run.downloads.json) {
       const [results, savedEvents] = await Promise.all([
-        request(runPath(id) + "/results"),
+        request(runPath(id) + "/results?news-filter"),
         request(runPath(id) + "/news-events").catch((error) => ({
           error: error.message,
         })),
       ]);
       if (version !== runVersion) return;
       displayResults(run, results);
+      void pollNewsFilter(version);
       if (savedEvents?.groups) {
         displayEventBatch(savedEvents, true);
-        selectResultView(true);
+        selectResultView("events-after");
       } else if (savedEvents?.error) {
         byId("event-batch-status").textContent = savedEvents.error;
       }
@@ -724,18 +987,29 @@ async function loadRun(id, version, refreshHistory = false) {
 
 function selectRun(id, navigation = "push") {
   clearTimeout(pollTimer);
+  clearTimeout(filterPollTimer);
+  filterView = null;
+  byId("news-filter-errors").open = false;
+  displayNewsFilterErrors([]);
+  filterDecisions.clear();
+  filterActionPending = false;
+  filterHasArticles = false;
+  filterArticles = [];
+  filterOutcome.value = "";
+  updateFilterControls();
   expandedSources.clear();
   const version = ++runVersion;
   eventController?.abort();
   eventController = undefined;
   hasSavedEvents = false;
   runId = id || undefined;
-  selectResultView(false);
+  selectResultView("result-heading");
   byId("generate-events").disabled = true;
   byId("generate-events").textContent = "產生事件群";
   byId("stop-events").hidden = true;
   byId("event-log").hidden = true;
   byId("event-results").replaceChildren();
+  displayModelUsage(byId("event-model-usage"));
   byId("event-batch-status").textContent = "按「產生事件群」查看分群結果。";
   displayProgressLog();
   byId("last-search-note").hidden = true;
@@ -763,18 +1037,33 @@ form.addEventListener("change", () => {
   updateSourceControls();
   saveDraft();
 });
+for (const action of ["start", "stop", "resume", "rerun"]) {
+  byId(action + "-news-filter").addEventListener(
+    "click",
+    () => void changeNewsFilter(action),
+  );
+}
+filterOutcome.addEventListener("change", drawFilteredArticles);
 byId("generate-events").addEventListener("click", generateEvents);
 byId("stop-events").addEventListener("click", () => eventController?.abort());
-byId("result-heading").addEventListener("click", () => selectResultView(false));
-byId("events-after").addEventListener("click", () => selectResultView(true));
+for (const tab of resultTabs) {
+  tab.addEventListener("click", () => selectResultView(tab.id));
+}
 byId("result-tabs").addEventListener("keydown", (event) => {
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const index = resultTabs.indexOf(event.target);
+  if (index < 0) return;
+  const last = resultTabs.length - 1;
+  const nextIndex = {
+    ArrowLeft: index === 0 ? last : index - 1,
+    ArrowRight: index === last ? 0 : index + 1,
+    Home: 0,
+    End: last,
+  }[event.key];
+  if (nextIndex === undefined) return;
   event.preventDefault();
-  const grouped =
-    event.key === "End" ||
-    (event.key !== "Home" && event.target.id === "result-heading");
-  selectResultView(grouped);
-  byId(grouped ? "events-after" : "result-heading").focus();
+  const tab = resultTabs[nextIndex];
+  selectResultView(tab.id);
+  tab.focus();
 });
 selectAllSources.addEventListener("click", () => setSources(true));
 clearSources.addEventListener("click", () => setSources(false));
@@ -783,7 +1072,7 @@ keywordFilter.addEventListener("input", renderKeywords);
 byId("last-search-link").addEventListener("click", (event) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  selectResultView(false);
+  selectResultView("result-heading");
   byId("result-heading").focus();
 });
 historySelect.addEventListener("change", () => selectRun(historySelect.value));

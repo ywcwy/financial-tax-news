@@ -4,9 +4,21 @@ import type { SearchWindow } from "./search.ts";
 import type { openSearchStore } from "./storage.ts";
 import type { SourceDefinition } from "./tools/search-tool.ts";
 
+import {
+  emptyModelUsage,
+  recordModelRequest,
+  recordTokenUsage,
+  type ModelUsage,
+} from "./model-usage.ts";
+
 export interface NewsEmbeddings {
   model: string;
-  embed(text: string, signal?: AbortSignal): Promise<unknown>;
+  inputTokenLimit?: number;
+  embed(
+    text: string,
+    signal?: AbortSignal,
+    onUsage?: (metadata: unknown) => void,
+  ): Promise<unknown>;
 }
 
 export const defaultEventThreshold = 0.15;
@@ -200,10 +212,12 @@ export function newsEventBatch(
       articles: runArticles,
       signal,
       onProgress,
+      onUsage,
     }: {
       articles?: NewsBatchArticle[];
       signal?: AbortSignal;
       onProgress?: (message: string) => void;
+      onUsage?: (modelUsage: ModelUsage) => void;
     } = {},
   ) => {
     signal?.throwIfAborted();
@@ -223,6 +237,11 @@ export function newsEventBatch(
       `開始分群，共 ${publications.length} 篇新聞。向量模型 ${embeddings.model}。`,
     );
     const embeddingUsage = { cached: 0, shared: 0, generated: 0 };
+    const modelUsage = emptyModelUsage(
+      embeddings.model,
+      embeddings.inputTokenLimit,
+    );
+    onUsage?.(modelUsage);
     const articles: EmbeddedArticle[] = [];
     for (const [
       index,
@@ -258,7 +277,16 @@ export function newsEventBatch(
             promise: Promise.resolve()
               .then(() => {
                 controller.signal.throwIfAborted();
-                return embeddings.embed(input, controller.signal);
+                recordModelRequest(modelUsage);
+                if (!signal?.aborted) onUsage?.(modelUsage);
+                return embeddings.embed(
+                  input,
+                  controller.signal,
+                  (metadata) => {
+                    recordTokenUsage(modelUsage, metadata);
+                    if (!signal?.aborted) onUsage?.(modelUsage);
+                  },
+                );
               })
               .finally(() => {
                 entry.settled = true;
@@ -306,6 +334,7 @@ export function newsEventBatch(
       sourceIds: sources.map(({ id }) => id),
       threshold,
       embeddingUsage,
+      modelUsage,
       groups,
     };
   };

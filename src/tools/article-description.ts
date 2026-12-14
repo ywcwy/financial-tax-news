@@ -7,13 +7,21 @@ export function articleDescription(
   sourceUrl: string | URL,
   request: typeof fetch = (...args) => fetch(...args),
   paragraphs = "article p, [itemprop=articleBody] p, .article-content p, .page-content p",
+  content: "lead" | "body" = "lead",
 ) {
   const origin = new URL(sourceUrl).origin;
   const userAgent = "financial-tax-news/1.0";
   let rules: Promise<string> | undefined;
   return async (href: string, title: string, signal?: AbortSignal) => {
     const url = URL.parse(href);
-    if (!url || url.origin !== origin || url.username || url.password) return;
+    if (
+      !url ||
+      !["https:", "http:"].includes(url.protocol) ||
+      url.origin !== origin ||
+      url.username ||
+      url.password
+    )
+      return;
     try {
       rules ??= readRobots(origin, request, userAgent, 5_000, signal);
       if (!robotsAllows(await rules, url, userAgent)) return;
@@ -32,6 +40,22 @@ export function articleDescription(
         return;
       }
       const $ = load(await response.text());
+      if (content === "body") {
+        const body = $(paragraphs)
+          .filter(
+            (_, element) =>
+              !$(element).closest("header, footer, nav, aside, figure").length,
+          )
+          .map((_, element) => {
+            $(element).find("script, style").remove();
+            return $(element).text().replace(/\s+/g, " ").trim();
+          })
+          .get()
+          .filter((text) => text && text !== title)
+          .join("\n")
+          .slice(0, 24000);
+        return body || undefined;
+      }
       const summary = [
         $('meta[name="description"]').attr("content"),
         $('meta[property="og:description"]').attr("content"),
@@ -60,4 +84,13 @@ export function articleDescription(
       return undefined;
     }
   };
+}
+
+export function articleBody(origin: string | URL) {
+  return articleDescription(
+    origin,
+    undefined,
+    "article p, [itemprop=articleBody] p, .article-content p, .article-content__paragraph p, .page-content p, .page_content .main-a_03 p, .page_content .main-a_03:not(:has(p)), main p, .page-content li, [itemprop=articleBody] li",
+    "body",
+  );
 }

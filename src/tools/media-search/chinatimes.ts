@@ -1,4 +1,4 @@
-import { articleDescription } from "../article-description.ts";
+import { articleBody, articleDescription } from "../article-description.ts";
 import { keywordPageProgress, type PageProgress } from "./keyword-progress.ts";
 import { uniqueMediaKeywords } from "../../media-search-settings.ts";
 import {
@@ -347,6 +347,7 @@ async function searchKeyword(
 export function createChinaTimesSource(): SourceDefinition {
   return {
     id: "chinatimes-news",
+    createArticleBodyReader: () => articleBody(articleOrigin),
     createArticleLeadReader: () => articleDescription(articleOrigin),
     publisher: { kind: "media", name: siteName },
     validateWindow: validateChinaTimesWindow,
