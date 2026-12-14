@@ -656,11 +656,19 @@ test("serves the browser workspace and its configured sources and keywords", asy
     );
     assert.match(
       html,
+      /新聞篩選\s*<span id="news-filter-keep-count" aria-live="polite"><\/span>/,
+    );
+    assert.match(
+      html,
       /id="articles"><\/div>\s*<details id="follow-up"[^>]*>[\s\S]*?<\/details>\s*<\/div>\s*<div\s+id="news-filter-panel"[^>]*role="tabpanel"[^>]*>\s*<div class="news-filter-controls">\s*<button[^>]*id="start-news-filter"/,
     );
     assert.match(
       html,
       /id="news-filter-articles"><\/div>\s*<details id="news-filter-errors"[^>]*>[\s\S]*?<\/details>\s*<\/div>\s*<div\s+id="event-result-panel"/,
+    );
+    assert.match(
+      html,
+      /<select id="news-filter-outcome">\s*<option value="">全部文章<\/option>\s*<option value="keep" selected>保留<\/option>/,
     );
     assert.match(html, /id="events-after"[^>]*role="tab"[^>]*>\s*事件分群/);
     assert.match(

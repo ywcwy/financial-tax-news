@@ -186,7 +186,8 @@ input[type="checkbox"] {
   margin-top: 8px;
 }
 
-.source-actions button {
+.source-actions button,
+.decision-heading button {
   border: 1px solid #b8c8be;
   border-radius: 7px;
   background: var(--surface);
@@ -197,11 +198,13 @@ input[type="checkbox"] {
   cursor: pointer;
 }
 
-.source-actions button:hover:not(:disabled) {
+.source-actions button:hover:not(:disabled),
+.decision-heading button:hover:not(:disabled) {
   background: #e8f1e9;
 }
 
-.source-actions button:disabled {
+.source-actions button:disabled,
+.decision-heading button:disabled {
   color: var(--muted);
   opacity: 0.6;
   cursor: default;

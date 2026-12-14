@@ -134,6 +134,7 @@
                 tabindex="-1"
               >
                 新聞篩選
+                <span id="news-filter-keep-count" aria-live="polite"></span>
               </button>
               <button
                 id="events-after"
@@ -197,7 +198,7 @@
                   >篩選結果
                   <select id="news-filter-outcome">
                     <option value="">全部文章</option>
-                    <option value="keep">保留</option>
+                    <option value="keep" selected>保留</option>
                     <option value="exclude">明確排除</option>
                     <option value="pending">待確認</option>
                   </select>

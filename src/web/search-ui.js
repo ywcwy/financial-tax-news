@@ -594,7 +594,20 @@ function updateFilterControls(message) {
     byId(id).disabled = disabled || filterActionPending;
   }
   let status = "";
+  let keepCount = "";
   if (run) {
+    const outcomes = { keep: 0, exclude: 0, pending: 0 };
+    for (const { effectiveOutcome } of filterView.decisions) {
+      outcomes[effectiveOutcome]++;
+    }
+    keepCount = ` · 保留 ${tokenNumber.format(outcomes.keep)} 篇`;
+    const outcomeTotals = Object.entries(outcomes).map(
+      ([outcome, count]) =>
+        `${filterLabels[outcome]} ${tokenNumber.format(count)} 篇`,
+    );
+    const unfiltered = run.total - filterView.decisions.length;
+    if (unfiltered > 0)
+      outcomeTotals.push(`尚未篩選 ${tokenNumber.format(unfiltered)} 篇`);
     const state = {
       running: "篩選中",
       complete: "篩選完成",
@@ -602,15 +615,18 @@ function updateFilterControls(message) {
       failed: "篩選失敗",
     };
     status = [
-      `${state[run.status]} · ${run.completed} / ${run.total} 篇`,
+      message ?? `${state[run.status]} · ${run.completed} / ${run.total} 篇`,
+      ...outcomeTotals,
       run.stopReason,
     ]
       .filter(Boolean)
       .join(" · ");
   }
+  const tabCount = byId("news-filter-keep-count");
+  if (tabCount.textContent !== keepCount) tabCount.textContent = keepCount;
   const node = byId("news-filter-status");
-  if (node.textContent !== (message ?? status))
-    node.textContent = message ?? status;
+  const statusText = run ? status : (message ?? "");
+  if (node.textContent !== statusText) node.textContent = statusText;
   displayModelUsage(byId("news-filter-model-usage"), run?.modelUsage);
 }
 
@@ -1174,7 +1190,7 @@ function selectRun(id, navigation = "push") {
   filterActionPending = false;
   filterHasArticles = false;
   filterArticles = [];
-  filterOutcome.value = "";
+  filterOutcome.value = filterOutcome.querySelector("option[selected]").value;
   updateFilterControls();
   expandedSources.clear();
   const version = ++runVersion;
