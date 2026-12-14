@@ -16,8 +16,12 @@ import { enabledSources } from "./source-switches.ts";
 import {
   defaultEventThreshold,
   NewsEmbeddingError,
+  type NewsBatchArticle,
   type NewsEmbeddings,
 } from "./news-events.ts";
+
+import { publicationKey } from "./publications.ts";
+import { publicationSourceId } from "./publication-sources.ts";
 
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -121,6 +125,68 @@ export function createSearchServer(
   let latestLog: { runId: string; messages: string[] } | undefined;
   const pendingBatches = new Set<Promise<unknown>>();
 
+  async function sendEventBatch(
+    request: IncomingMessage,
+    response: ServerResponse,
+    window: SearchWindow,
+    selected: readonly SourceDefinition[],
+    threshold: number,
+    runBatch?: { runId: string; articles: NewsBatchArticle[] },
+  ) {
+    if (!runs.clusterNewsBatch) {
+      throw new RequestError(503, "尚未設定新聞事件分群的 Gemini API 金鑰。");
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const cancelOnDisconnect = () => {
+      if (!response.writableEnded) controller.abort();
+    };
+    response.once("close", cancelOnDisconnect);
+    const streaming = request.headers.accept?.includes("application/x-ndjson");
+    const write = (record: unknown) => {
+      if (!response.destroyed) response.write(JSON.stringify(record) + "\n");
+    };
+    if (streaming) {
+      response.writeHead(200, {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+      });
+      response.flushHeaders();
+    }
+
+    const batch = runs.clusterNewsBatch(window, selected, threshold, {
+      articles: runBatch?.articles,
+      signal,
+      onProgress: streaming
+        ? (message) => write({ type: "progress", message })
+        : undefined,
+    });
+    pendingBatches.add(batch);
+    try {
+      const result = await batch;
+      if (signal.aborted || response.destroyed) return;
+      if (runBatch) runs.saveSearchEventResult(runBatch.runId, result);
+      if (!streaming) return sendJson(response, 200, result);
+      write({ type: "result", result });
+      response.end();
+    } catch (error) {
+      if (signal.aborted || response.destroyed) return;
+      const embeddingError = error instanceof NewsEmbeddingError;
+      if (!streaming && !embeddingError) throw error;
+      console.error(error);
+      const message = embeddingError
+        ? "無法取得有效的新聞向量，請稍後重試。"
+        : "服務處理分群時發生錯誤。";
+      if (!streaming) throw new RequestError(502, message);
+      write({ type: "error", message });
+      response.end();
+    } finally {
+      response.removeListener("close", cancelOnDisconnect);
+      pendingBatches.delete(batch);
+    }
+  }
+
   async function route(request: IncomingMessage, response: ServerResponse) {
     const path = request.url?.split("?")[0];
     if (request.method === "GET" && path) {
@@ -168,20 +234,13 @@ export function createSearchServer(
       ) {
         throw new RequestError(400, "threshold 須為 0 到 2 的數字。");
       }
-      if (!runs.clusterNewsBatch) {
-        throw new RequestError(503, "尚未設定新聞事件分群的 Gemini API 金鑰。");
-      }
-      const batch = runs.clusterNewsBatch(window, selection.sources, threshold);
-      pendingBatches.add(batch);
-      try {
-        return sendJson(response, 200, await batch);
-      } catch (error) {
-        if (!(error instanceof NewsEmbeddingError)) throw error;
-        console.error(error);
-        throw new RequestError(502, "無法取得有效的新聞向量，請稍後重試。");
-      } finally {
-        pendingBatches.delete(batch);
-      }
+      return sendEventBatch(
+        request,
+        response,
+        window,
+        selection.sources,
+        threshold,
+      );
     }
     if (request.method === "POST" && path === "/search-runs") {
       const { window, sourceIds, keywords } = await readSearchRequest(request);
@@ -254,10 +313,71 @@ export function createSearchServer(
 
     const match = path?.match(
       new RegExp(
-        `^/search-runs/(${runIdPattern})(?:/(search-report\\.md|search-results\\.json|results))?$`,
+        `^/search-runs/(${runIdPattern})(?:/(search-report\\.md|search-results\\.json|results|news-events))?$`,
       ),
     );
-    if (request.method === "GET" && match) {
+    if (
+      match?.[2] === "news-events" &&
+      (request.method === "GET" || request.method === "POST")
+    ) {
+      const [, id] = match;
+      const found = history.getRun(id);
+      if (!found) throw new RequestError(404, "找不到這次搜尋。");
+      if (request.method === "GET") {
+        return sendJson(response, 200, runs.getSearchEventResult(id));
+      }
+      const { run, artifacts } = found;
+      const hits = runs.getPublicationHits(id, true);
+      if (!artifacts && !hits.length) {
+        throw new RequestError(
+          run.status === "running" ? 409 : 404,
+          "這次搜尋沒有可用的輸出。",
+        );
+      }
+      const results = resultView(artifacts?.json, hits, run.sources, true);
+      const articles = results.items
+        .filter(
+          ({ publisher, contentTags }) =>
+            publisher?.kind !== "government" || contentTags.length > 0,
+        )
+        .map(
+          ({
+            source,
+            title,
+            url,
+            publicationDate,
+            description,
+            keywords,
+            contentTags,
+          }) => ({
+            sourceId: publicationSourceId(source) ?? source?.id ?? "legacy",
+            sourceName: source?.name,
+            articleKey: publicationKey(url) ?? url,
+            title,
+            url,
+            publicationDate,
+            description,
+            keywords,
+            contentTags,
+          }),
+        );
+      if (!articles.length) {
+        throw new RequestError(409, "這次搜尋沒有可分群的新聞。");
+      }
+      const sourceIds = new Set(articles.map(({ sourceId }) => sourceId));
+      const selected = catalog.filter(({ id: sourceId }) =>
+        sourceIds.has(sourceId),
+      );
+      return sendEventBatch(
+        request,
+        response,
+        run.window,
+        selected,
+        defaultEventThreshold,
+        { runId: id, articles },
+      );
+    }
+    if (request.method === "GET" && match && match[2] !== "news-events") {
       const [, id, file] = match;
       const found = history.getRun(id);
       if (!found) throw new RequestError(404, "找不到這次搜尋。");

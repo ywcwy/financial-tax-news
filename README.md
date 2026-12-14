@@ -133,6 +133,10 @@ CLI 與 HTTP 共用[搜尋執行模組](src/search-runs.ts)，由該模組依[�
 
 ### 新聞事件分群 API
 
+在歷史查詢選好一筆搜尋後，切到「事件分群」頁籤，再按「產生事件群」。網頁使用 `POST /search-runs/<runId>/news-events`，只分群這次搜尋結果中的新聞。「本次搜尋」保留原有逐篇列表與標籤篩選。「事件分群」顯示代表文章及可展開的其他報導，各篇保留自己的標籤。SQLite 保存每筆搜尋最後一次成功的分群結果及可重用的向量。再次開啟這筆搜尋時，網頁透過 `GET /search-runs/<runId>/news-events` 直接載入已存結果，也可以按「重新分群」更新。取消或失敗時會保留上次完成的結果。
+
+「分群紀錄」會逐篇顯示是否重用快取向量或請求新向量，並在完成後顯示統計。按「停止分群」會取消當次工作，已寫入快取的向量可在下次重用。API 呼叫端可加上 `Accept: application/x-ndjson` 接收逐行 JSON 進度，或以一般 JSON 回應的 `embeddingUsage` 讀取完成統計。
+
 在 HTTP 服務的執行環境設定 `GEMINI_API_KEY`。若使用本機 `.env`，可執行 `node --env-file=.env src/server.ts`。查詢使用共用 SQLite 已儲存的發布內容，可涵蓋多次 CLI 與 HTTP 搜尋執行。日期包含起訖兩日，`sourceIds` 必須明確列出至少一個已登錄來源，也可選擇已停用來源的歷史資料。
 
 ```sh

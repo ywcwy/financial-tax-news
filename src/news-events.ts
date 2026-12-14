@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import type { SearchWindow } from "./search.ts";
 import type { openSearchStore } from "./storage.ts";
 import type { SourceDefinition } from "./tools/search-tool.ts";
 
 export interface NewsEmbeddings {
   model: string;
-  embed(text: string): Promise<unknown>;
+  embed(text: string, signal?: AbortSignal): Promise<unknown>;
 }
 
 export const defaultEventThreshold = 0.15;
@@ -15,10 +16,13 @@ type NewsEventStore = Pick<
   ReturnType<typeof openSearchStore>,
   "getNewsBatch" | "getNewsEmbedding" | "saveNewsEmbedding"
 >;
-type Article = Omit<
-  ReturnType<NewsEventStore["getNewsBatch"]>[number],
-  "description"
-> & {
+export type NewsBatchArticle = ReturnType<
+  NewsEventStore["getNewsBatch"]
+>[number] & {
+  keywords?: string[];
+  sourceName?: string;
+};
+type Article = Omit<NewsBatchArticle, "description"> & {
   lead?: string;
   titleOnly: boolean;
 };
@@ -74,17 +78,26 @@ function ambiguousClusters(
   return ambiguous;
 }
 
-function eventGroups(articles: EmbeddedArticle[], threshold: number) {
-  const distances = articles.map(({ vector }, i) =>
-    articles.map(({ vector: other }, j) =>
-      j === i ? 0 : cosineDistance(vector, other),
-    ),
-  );
+async function eventGroups(
+  articles: EmbeddedArticle[],
+  threshold: number,
+  signal?: AbortSignal,
+) {
+  const distances: number[][] = [];
+  for (const [i, { vector }] of articles.entries()) {
+    if (i % 16 === 0) await setImmediate(undefined, { signal });
+    distances.push(
+      articles.map(({ vector: other }, j) =>
+        j === i ? 0 : cosineDistance(vector, other),
+      ),
+    );
+  }
   const linkage = distances.map((row) => [...row]);
   const clusters = articles.map((_, index) => [index]);
   const active = new Set(clusters.keys());
 
   while (active.size > 1) {
+    await setImmediate(undefined, { signal });
     let closest: [number, number] | undefined;
     let minimum = Infinity;
     for (const left of active) {
@@ -146,34 +159,85 @@ function eventGroups(articles: EmbeddedArticle[], threshold: number) {
     });
 }
 
+type PendingEmbedding = {
+  controller: AbortController;
+  promise: Promise<unknown>;
+  waiters: number;
+  settled: boolean;
+};
+
+async function waitForEmbedding(
+  pending: PendingEmbedding,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  pending.waiters++;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await new Promise((resolve, reject) => {
+      onAbort = () => reject(signal?.reason);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      void pending.promise.then(resolve, reject);
+    });
+  } finally {
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
+    pending.waiters--;
+    if (!pending.waiters && !pending.settled) pending.controller.abort();
+  }
+}
+
 export function newsEventBatch(
   store: NewsEventStore,
   embeddings: NewsEmbeddings,
 ) {
-  const inFlight = new Map<string, Promise<unknown>>();
+  const inFlight = new Map<string, PendingEmbedding>();
 
   return async (
     window: SearchWindow,
     sources: readonly SourceDefinition[],
     threshold: number,
+    {
+      articles: runArticles,
+      signal,
+      onProgress,
+    }: {
+      articles?: NewsBatchArticle[];
+      signal?: AbortSignal;
+      onProgress?: (message: string) => void;
+    } = {},
   ) => {
+    signal?.throwIfAborted();
     const leadReaders = new Map(
       sources.map((source) => [source.id, source.createArticleLeadReader?.()]),
     );
-    const publications = store.getNewsBatch(
-      window,
-      sources.map(({ id, publisher }) => ({
-        id,
-        official: publisher.kind === "government",
-      })),
+    const publications =
+      runArticles ??
+      store.getNewsBatch(
+        window,
+        sources.map(({ id, publisher }) => ({
+          id,
+          official: publisher.kind === "government",
+        })),
+      );
+    onProgress?.(
+      `開始分群，共 ${publications.length} 篇新聞。向量模型 ${embeddings.model}。`,
     );
+    const embeddingUsage = { cached: 0, shared: 0, generated: 0 };
     const articles: EmbeddedArticle[] = [];
-    for (const { description, ...publication } of publications) {
+    for (const [
+      index,
+      { description, ...publication },
+    ] of publications.entries()) {
+      signal?.throwIfAborted();
       const { sourceId, title, url } = publication;
-      const lead =
-        description?.trim() ||
-        (await leadReaders.get(sourceId)?.(url, title))?.trim() ||
-        undefined;
+      const label = `[${index + 1}/${publications.length}] ${title}`;
+      const readLead = leadReaders.get(sourceId);
+      let lead = description?.trim() || undefined;
+      if (!lead && readLead) {
+        onProgress?.(`${label} · 讀取原文導言。`);
+        lead = (await readLead(url, title, signal))?.trim() || undefined;
+        signal?.throwIfAborted();
+      }
       const content = lead
         ? `Title: ${title}\nLead: ${lead}`
         : `Title: ${title}`;
@@ -181,21 +245,46 @@ export function newsEventBatch(
       const hash = createHash("sha256").update(input).digest("hex");
       const cached = store.getNewsEmbedding(embeddings.model, hash);
       let vector = cached;
-      if (vector === undefined) {
+      if (cached === undefined) {
         let pending = inFlight.get(hash);
-        if (!pending) {
-          pending = embeddings
-            .embed(input)
-            .catch((cause) => {
-              throw new NewsEmbeddingError("News embedding request failed.", {
-                cause,
-              });
-            })
-            .finally(() => inFlight.delete(hash));
-          inFlight.set(hash, pending);
+        const shared =
+          pending !== undefined && !pending.controller.signal.aborted;
+        if (!pending || !shared) {
+          const controller = new AbortController();
+          const entry: PendingEmbedding = {
+            controller,
+            waiters: 0,
+            settled: false,
+            promise: Promise.resolve()
+              .then(() => {
+                controller.signal.throwIfAborted();
+                return embeddings.embed(input, controller.signal);
+              })
+              .finally(() => {
+                entry.settled = true;
+                if (inFlight.get(hash) === entry) inFlight.delete(hash);
+              }),
+          };
+          pending = entry;
+          inFlight.set(hash, entry);
         }
-        vector = await pending;
+        onProgress?.(
+          `${label} · ${shared ? "共用進行中的向量請求" : "呼叫 Gemini 產生新向量"}。`,
+        );
+        try {
+          vector = await waitForEmbedding(pending, signal);
+        } catch (cause) {
+          signal?.throwIfAborted();
+          throw new NewsEmbeddingError("News embedding request failed.", {
+            cause,
+          });
+        }
+        embeddingUsage[shared ? "shared" : "generated"]++;
+      } else {
+        onProgress?.(`${label} · 重用快取向量。`);
+        embeddingUsage.cached++;
       }
+      signal?.throwIfAborted();
       const { raw, normalized } = normalizeVector(
         vector,
         articles[0]?.vector.length,
@@ -208,12 +297,16 @@ export function newsEventBatch(
         vector: normalized,
       });
     }
+    onProgress?.("向量已準備完成，正在計算事件群。");
+    const groups = await eventGroups(articles, threshold, signal);
+    signal?.throwIfAborted();
     return {
       model: embeddings.model,
       window,
       sourceIds: sources.map(({ id }) => id),
       threshold,
-      groups: eventGroups(articles, threshold),
+      embeddingUsage,
+      groups,
     };
   };
 }

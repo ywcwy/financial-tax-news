@@ -648,7 +648,20 @@ test("serves the browser workspace and its configured sources and keywords", asy
     assert.match(html, /id="results"\s+aria-label="搜尋結果"\s+tabindex="-1"/);
     assert.match(
       html,
-      /<h3 id="result-heading"[^>]*>\s*共 <span id="result-count"[^>]*><\/span>\s*<\/h3>\s*<div\s+id="result-tags"[^>]*><\/div>\s*<div id="articles"/,
+      /id="result-heading"[^>]*role="tab"[^>]*>\s*本次搜尋 · 共\s+<span id="result-count"/,
+    );
+    assert.match(html, /id="events-after"[^>]*role="tab"[^>]*>\s*事件分群/);
+    assert.match(
+      html,
+      /id="event-result-panel"[^>]*role="tabpanel"[^>]*>\s*<div class="event-actions">\s*<button[^>]*id="generate-events"[^>]*disabled[^>]*>\s*產生事件群\s*<\/button>\s*<button[^>]*id="stop-events"[^>]*>\s*停止分群/,
+    );
+    assert.match(
+      html,
+      /id="event-log"[^>]*>[\s\S]*?<summary>分群紀錄<\/summary>/,
+    );
+    assert.match(
+      html,
+      /id="search-result-panel"[^>]*role="tabpanel"[\s\S]*id="articles"/,
     );
     assert.match(html, /<select id="history-source"/);
     assert.doesNotMatch(html, /result-source|所選執行的結果/);
@@ -1329,6 +1342,7 @@ test("groups a news batch across searches and reuses embeddings after a restart"
   });
   const original = item("b", "遺產稅統計", day, "本月公布首批統計");
   let reporting = item("a", "統計報導", "2026-12-05");
+  let onlyReporting = false;
   const correction = item("c", "統計更正", "2026-12-05");
   let correctionDisallowed = false;
   let correctionRequests = 0;
@@ -1374,7 +1388,23 @@ test("groups a news batch across searches and reuses embeddings after a restart"
       createTool: () => ({
         target: source,
         async search(_, record) {
-          record({ items: [reporting, correction], followUps: [] });
+          record({
+            items: onlyReporting
+              ? [
+                  {
+                    ...reporting,
+                    keywordMatches: [
+                      {
+                        keyword: "遺產稅",
+                        topicIds: ["tax"],
+                        collectionMethod: "station_search",
+                      },
+                    ],
+                  },
+                ]
+              : [reporting, correction],
+            followUps: [],
+          });
           return { status: "complete", stopReason: "end_of_listing" };
         },
       }),
@@ -1412,7 +1442,7 @@ test("groups a news batch across searches and reuses embeddings after a restart"
       assert.ok(location);
       for (let attempt = 0; attempt < 25; attempt++) {
         const run = await (await fetch(`${base}${location}`)).json();
-        if (run.status === "complete") return;
+        if (run.status === "complete") return location;
         await setTimeout(20);
       }
       throw new Error("Search did not finish.");
@@ -1437,7 +1467,9 @@ test("groups a news batch across searches and reuses embeddings after a restart"
     };
     await submit("official");
     await submit("media");
-    await submit("media");
+    onlyReporting = true;
+    const mediaRunPath = await submit("media");
+    onlyReporting = false;
     assert.equal((await requestBatch(-1)).status, 400);
     assert.equal((await requestBatch(0.25)).status, 502);
     invalidCorrection = false;
@@ -1468,6 +1500,33 @@ test("groups a news batch across searches and reuses embeddings after a restart"
     );
     assert.equal(inputs.length, 4);
 
+    const originalSearch = await (
+      await fetch(base + mediaRunPath + "/results")
+    ).json();
+    const scoped = await fetch(base + mediaRunPath + "/news-events", {
+      method: "POST",
+    });
+    assert.equal(scoped.status, 200);
+    const scopedGroups = (await scoped.json()).groups;
+    const scopedArticles = scopedGroups.flatMap(
+      (group: { articles: unknown[] }) => group.articles,
+    );
+    assert.deepEqual(scopedArticles, [
+      {
+        sourceId: "media",
+        sourceName: source.name,
+        articleKey: reporting.url,
+        url: reporting.url,
+        title: reporting.title,
+        publicationDate: reporting.publicationDate,
+        keywords: originalSearch.items[0].keywords,
+        contentTags: [],
+        lead: "統計報導正文",
+        titleOnly: false,
+      },
+    ]);
+    assert.deepEqual(scopedGroups[0].representative.keywords, ["遺產稅"]);
+    assert.equal(inputs.length, 4);
     assert.equal(groups[1].representative.titleOnly, true);
     assert.equal(groups[0].articles[0].lead, "統計報導正文");
     assert.match(inputs[0], /統計報導正文/);
@@ -1518,6 +1577,237 @@ test("groups a news batch across searches and reuses embeddings after a restart"
     assert.equal(ambiguous.model, "offline-v2");
     assert.equal(ambiguous.groups.length, 3);
     assert.equal(inputs.length, 8);
+  } finally {
+    await stop(server);
+  }
+});
+
+test(
+  "streams vector provenance, cancels pending work and restores the latest completed groups",
+  { timeout: 5_000 },
+  async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "tax-radar-event-stream-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const titles = ["遺產稅甲", "遺產稅乙", "遺產稅丙"];
+    const sourceDefinition: SourceDefinition = {
+      id: "official",
+      publisher: { kind: "government", name: "Official" },
+      createTool: () => ({
+        target: source,
+        async search(_, record) {
+          record({
+            items: titles.map((title, index) => ({
+              title,
+              url: source.url + "/" + index,
+              description: "稅務摘要",
+              publicationDate: window.start,
+              dateBasis: {
+                field: "published",
+                raw: window.start,
+                sourceUrl: source.url,
+              },
+            })),
+            followUps: [],
+          });
+          return { status: "complete", stopReason: "end_of_listing" };
+        },
+      }),
+    };
+    const runs = openSearchRuns(directory, { sources: [sourceDefinition] });
+    const { runId, completion } = runs.submit(window);
+    try {
+      await completion;
+    } finally {
+      runs.close();
+    }
+
+    const inputs: string[] = [];
+    let markCancelled!: () => void;
+    const cancelled = new Promise<void>((resolve) => {
+      markCancelled = resolve;
+    });
+    let pause = true;
+    let server = createSearchServer(directory, [sourceDefinition], {
+      embeddings: {
+        model: "offline-cancellation",
+        async embed(text, signal) {
+          const title = titles.find((title) => text.includes(title));
+          assert.ok(title);
+          inputs.push(title);
+          if (title === titles[1] && pause) {
+            assert.ok(signal);
+            await new Promise<void>((_, reject) => {
+              signal.addEventListener(
+                "abort",
+                () => {
+                  markCancelled();
+                  reject(signal.reason);
+                },
+                { once: true },
+              );
+            });
+          }
+          return [1, 0];
+        },
+      },
+    });
+
+    const controller = new AbortController();
+    try {
+      let base = await listen(server);
+      const path = `/search-runs/${runId}/news-events`;
+      const url = base + path;
+      const saved = async () => {
+        const response = await fetch(base + path);
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      assert.equal(await saved(), null);
+      const start = (signal?: AbortSignal) =>
+        fetch(url, {
+          method: "POST",
+          headers: { Accept: "application/x-ndjson" },
+          signal,
+        });
+      const response = await start(controller.signal);
+      assert.match(
+        response.headers.get("Content-Type") ?? "",
+        /application\/x-ndjson/,
+      );
+      assert.ok(response.body);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let progress = "";
+      while (!progress.includes("遺產稅乙 · 呼叫 Gemini")) {
+        const next = await reader.read();
+        assert.equal(next.done, false);
+        progress += decoder.decode(next.value, { stream: true });
+      }
+      controller.abort();
+      await cancelled;
+      assert.match(progress, /遺產稅甲 · 呼叫 Gemini/);
+      assert.doesNotMatch(progress, /"type":"result"/);
+      assert.deepEqual(inputs, titles.slice(0, 2));
+      reader.releaseLock();
+      assert.equal(await saved(), null);
+
+      pause = false;
+      const retry = await start();
+      const records = (await retry.text())
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.match(
+        records
+          .filter(({ type }) => type === "progress")
+          .map(({ message }) => message)
+          .join("\n"),
+        /遺產稅甲 · 重用快取向量/,
+      );
+      assert.deepEqual(records.at(-1)?.result.embeddingUsage, {
+        cached: 1,
+        shared: 0,
+        generated: 2,
+      });
+      assert.deepEqual(inputs, [titles[0], titles[1], titles[1], titles[2]]);
+      assert.deepEqual(await saved(), records.at(-1)?.result);
+
+      const cached = await fetch(url, { method: "POST" });
+      assert.equal(cached.status, 200);
+      const latest = await cached.json();
+      assert.deepEqual(latest.embeddingUsage, {
+        cached: 3,
+        shared: 0,
+        generated: 0,
+      });
+      assert.equal(inputs.length, 4);
+      assert.deepEqual(await saved(), latest);
+
+      await stop(server);
+      server = createSearchServer(directory, [sourceDefinition], {
+        embeddings: {
+          model: "offline-unavailable",
+          async embed() {
+            throw new Error("Offline provider failure");
+          },
+        },
+      });
+      base = await listen(server);
+      const failed = await fetch(base + path, { method: "POST" });
+      assert.equal(failed.status, 502);
+      assert.deepEqual(await saved(), latest);
+
+      await stop(server);
+      server = createSearchServer(directory, [sourceDefinition]);
+      base = await listen(server);
+      assert.deepEqual(await saved(), latest);
+    } finally {
+      controller.abort();
+      await stop(server);
+    }
+  },
+);
+
+test("rejects grouping searches with no eligible articles before requesting an embedding", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tax-radar-empty-events-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  let includeUntagged = false;
+  const definition: SourceDefinition = {
+    id: "official",
+    publisher: { kind: "government", name: "財政部" },
+    createTool: () => ({
+      target: source,
+      async search(_, record) {
+        record({
+          items: includeUntagged
+            ? [
+                {
+                  title: "活動公告",
+                  url: source.url + "/notice",
+                  publicationDate: window.start,
+                  dateBasis: {
+                    field: "發布日期",
+                    raw: window.start,
+                    sourceUrl: source.url,
+                  },
+                },
+              ]
+            : [],
+          followUps: [],
+        });
+        return { status: "complete", stopReason: "end_of_listing" };
+      },
+    }),
+  };
+  const runs = openSearchRuns(directory, { sources: [definition] });
+  const runIds: string[] = [];
+  try {
+    for (const withArticle of [false, true]) {
+      includeUntagged = withArticle;
+      const { runId, completion } = runs.submit(window);
+      await completion;
+      runIds.push(runId);
+    }
+  } finally {
+    runs.close();
+  }
+
+  const embed = t.mock.fn(async () => [1, 0]);
+  const server = createSearchServer(directory, [definition], {
+    embeddings: { model: "offline-empty-batch", embed },
+  });
+  try {
+    const base = await listen(server);
+    for (const runId of runIds) {
+      const path = `${base}/search-runs/${runId}/news-events`;
+      const response = await fetch(path, { method: "POST" });
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), {
+        error: "這次搜尋沒有可分群的新聞。",
+      });
+      assert.equal(await (await fetch(path)).json(), null);
+    }
+    assert.equal(embed.mock.callCount(), 0);
   } finally {
     await stop(server);
   }

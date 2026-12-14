@@ -118,6 +118,11 @@ export function openSearchStore(path: string) {
         vector TEXT NOT NULL CHECK (json_valid(vector)),
         PRIMARY KEY (model, input_hash)
       );
+      -- A search run can also live in a read-only archive.
+      CREATE TABLE IF NOT EXISTS search_event_results (
+        run_id TEXT PRIMARY KEY,
+        result TEXT NOT NULL CHECK (json_valid(result))
+      );
     `);
     if (
       !db
@@ -398,11 +403,26 @@ export function openSearchStore(path: string) {
         "INSERT INTO news_embeddings VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
       ).run(model, inputHash, JSON.stringify(vector));
     },
-    getPublicationHits(runId: string): PublicationHit[] {
+    getSearchEventResult(runId: string): unknown {
+      const row = db
+        .prepare("SELECT result FROM search_event_results WHERE run_id = ?")
+        .get(runId);
+      return row ? JSON.parse(String(row.result)) : null;
+    },
+    saveSearchEventResult(runId: string, result: unknown) {
+      db.prepare(
+        `INSERT INTO search_event_results (run_id, result) VALUES (?, ?)
+         ON CONFLICT (run_id) DO UPDATE SET result = excluded.result`,
+      ).run(runId, JSON.stringify(result));
+    },
+    getPublicationHits(
+      runId: string,
+      withDescriptions = false,
+    ): PublicationHit[] {
       return db
         .prepare(
           `
-          SELECT hit.source_id, hit.article_key, p.title, p.url, p.publication_date, hit.keywords,
+          SELECT hit.source_id, hit.article_key, p.title, p.url, p.publication_date, hit.keywords, p.description,
             CASE WHEN p.content_tags_checked THEN (SELECT json_group_array(keyword) FROM publication_tags AS tag
               WHERE tag.source_id = hit.source_id AND tag.article_key = hit.article_key) END AS content_tags
           FROM publication_hits AS hit
@@ -419,6 +439,10 @@ export function openSearchStore(path: string) {
           url: String(row.url),
           publicationDate: String(row.publication_date),
           keywords: JSON.parse(String(row.keywords)) as string[],
+          ...(withDescriptions &&
+            typeof row.description === "string" && {
+              description: row.description,
+            }),
           contentTags:
             typeof row.content_tags === "string"
               ? (JSON.parse(row.content_tags) as string[])

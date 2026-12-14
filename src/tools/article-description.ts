@@ -1,4 +1,5 @@
 import { load } from "cheerio";
+import timers from "node:timers/promises";
 import { waitBeforeRequest } from "./request-delay.ts";
 import { readRobots, robotsAllows } from "./robots.ts";
 
@@ -10,17 +11,21 @@ export function articleDescription(
   const origin = new URL(sourceUrl).origin;
   const userAgent = "financial-tax-news/1.0";
   let rules: Promise<string> | undefined;
-  return async (href: string, title: string) => {
+  return async (href: string, title: string, signal?: AbortSignal) => {
     const url = URL.parse(href);
     if (!url || url.origin !== origin || url.username || url.password) return;
     try {
-      rules ??= readRobots(origin, request, userAgent, 5_000);
+      rules ??= readRobots(origin, request, userAgent, 5_000, signal);
       if (!robotsAllows(await rules, url, userAgent)) return;
-      await waitBeforeRequest();
+      await waitBeforeRequest((delay) =>
+        timers.setTimeout(delay, undefined, { signal }),
+      );
+      signal?.throwIfAborted();
+      const timeout = AbortSignal.timeout(5_000);
       const response = await request(url, {
         headers: { "User-Agent": userAgent },
         redirect: "error",
-        signal: AbortSignal.timeout(5_000),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       if (!response.ok) {
         rules = undefined;
@@ -50,6 +55,7 @@ export function articleDescription(
       }
     } catch {
       rules = undefined;
+      signal?.throwIfAborted();
       // Optional article text does not affect listing coverage.
       return undefined;
     }

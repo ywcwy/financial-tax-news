@@ -40,6 +40,8 @@ let options;
 let selectedKeywords = new Set();
 let runId;
 let runVersion = 0;
+let eventController;
+let hasSavedEvents = false;
 let pollTimer;
 let historyRuns = [];
 const expandedSources = new Set();
@@ -350,17 +352,7 @@ function drawArticles(articles) {
       date.append("日期依據 ", trustedLink(sourceUrl ?? listingUrl, text));
       row.append(date);
     }
-    for (const [keywords, label] of [
-      [article.keywords, ""],
-      [article.contentTags ?? [], "內容標籤"],
-    ]) {
-      if (!keywords.length) continue;
-      const tags = element("p", undefined, "keywords");
-      if (label) tags.append(element("span", label, "hint"));
-      for (const keyword of keywords)
-        tags.append(element("span", keyword, "keyword-tag"));
-      row.append(tags);
-    }
+    appendArticleTags(row, article);
     return row;
   });
   byId("articles").replaceChildren(
@@ -410,6 +402,166 @@ function displayArticleFilters(articles) {
   );
   filters.hidden = !tags.length;
   renderArticles();
+  return eligibleArticles.length;
+}
+
+function appendArticleTags(row, article) {
+  for (const [keywords, label] of [
+    [article.keywords ?? [], ""],
+    [article.contentTags ?? [], "內容標籤"],
+  ]) {
+    if (!keywords.length) continue;
+    const tags = element("p", undefined, "keywords");
+    if (label) tags.append(element("span", label, "hint"));
+    for (const keyword of keywords)
+      tags.append(element("span", keyword, "keyword-tag"));
+    row.append(tags);
+  }
+}
+
+function selectResultView(grouped) {
+  for (const [id, selected] of [
+    ["result-heading", !grouped],
+    ["events-after", grouped],
+  ]) {
+    const tab = byId(id);
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    byId(tab.getAttribute("aria-controls")).hidden = !selected;
+  }
+}
+
+function eventArticle(article, representative) {
+  const row = element(representative ? "article" : "li", undefined, "article");
+  const title = element(representative ? "h3" : "p");
+  title.append(trustedLink(article.url, article.title));
+  const metadata = [
+    article.publicationDate,
+    article.sourceName,
+    article.titleOnly && "僅標題",
+  ].filter(Boolean);
+  row.append(title, element("p", metadata.join(" · "), "hint"));
+  appendArticleTags(row, article);
+  return row;
+}
+
+function displayEventBatch({ groups, embeddingUsage }, restored = false) {
+  hasSavedEvents = true;
+  byId("generate-events").textContent = "重新分群";
+  const count = groups.reduce((sum, group) => sum + group.articles.length, 0);
+  const status = byId("event-batch-status");
+  status.textContent =
+    (restored ? "上次完成 · " : "") +
+    (count
+      ? `${count} 篇新聞 · ${groups.length} 個事件`
+      : "這次搜尋沒有可分群的新聞。");
+  if (embeddingUsage) {
+    const { cached, generated, shared } = embeddingUsage;
+    const usage = [`重用快取 ${cached} 篇`, `新產生 ${generated} 篇`];
+    if (shared) usage.push(`共用進行中的向量請求 ${shared} 篇`);
+    if (!restored) appendEventLog(usage.join(" · "));
+    if (count) status.textContent += " · " + usage.join(" · ");
+  }
+  const results = byId("event-results");
+  results.replaceChildren(
+    ...groups.map(({ representative, articles }) => {
+      const row = eventArticle(representative, true);
+      const related = articles.filter(
+        ({ sourceId, articleKey }) =>
+          sourceId !== representative.sourceId ||
+          articleKey !== representative.articleKey,
+      );
+      if (related.length) {
+        const details = element("details", undefined, "event-members");
+        details.append(element("summary", `其他報導 · ${related.length} 篇`));
+        const list = element("ol");
+        list.append(...related.map((article) => eventArticle(article, false)));
+        details.append(list);
+        row.append(details);
+      }
+      return row;
+    }),
+  );
+}
+
+function appendEventLog(message) {
+  const log = byId("event-log-lines");
+  const following = log.scrollHeight - log.scrollTop - log.clientHeight <= 2;
+  log.append(message + "\n");
+  if (following) log.scrollTop = log.scrollHeight;
+}
+
+async function readEventStream(path, signal, onProgress) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { Accept: "application/x-ndjson" },
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    const body = await response.json();
+    throw new Error(body.error || "無法產生事件群。");
+  }
+  let pending = "";
+  for await (const chunk of response.body.pipeThrough(
+    new TextDecoderStream(),
+  )) {
+    const lines = (pending + chunk).split("\n");
+    pending = lines.pop();
+    for (const line of lines) {
+      if (!line) continue;
+      const { type, message, result } = JSON.parse(line);
+      if (type === "progress") onProgress(message);
+      if (type === "error") throw new Error(message);
+      if (type === "result") return result;
+    }
+  }
+  throw new Error("分群連線中斷，請重試。");
+}
+
+async function generateEvents() {
+  const version = runVersion;
+  const button = byId("generate-events");
+  if (button.disabled || !runId) return;
+  const stop = byId("stop-events");
+  const controller = new AbortController();
+  eventController = controller;
+  selectResultView(true);
+  button.disabled = true;
+  stop.hidden = false;
+  byId("event-log").hidden = false;
+  byId("event-log").open = true;
+  byId("event-log-lines").replaceChildren();
+  byId("event-batch-status").textContent = hasSavedEvents
+    ? "正在重新分群…下方為上次完成的結果。"
+    : "正在產生事件群…";
+  try {
+    const result = await readEventStream(
+      runPath(runId) + "/news-events",
+      controller.signal,
+      (message) => {
+        if (version === runVersion) appendEventLog(message);
+      },
+    );
+    if (version === runVersion) displayEventBatch(result);
+  } catch (error) {
+    if (version === runVersion) {
+      const message = controller.signal.aborted
+        ? "分群已停止。"
+        : error.message;
+      appendEventLog(message);
+      byId("event-batch-status").textContent = hasSavedEvents
+        ? `${message} 下方為上次完成的結果。`
+        : message;
+    }
+  } finally {
+    if (version === runVersion) {
+      eventController = undefined;
+      button.disabled = false;
+      if (document.activeElement === stop) button.focus();
+      stop.hidden = true;
+    }
+  }
 }
 
 function displayResults(run, results) {
@@ -429,7 +581,11 @@ function displayResults(run, results) {
       "共 " + (totals.get(total.dataset.sourceTotal) ?? 0) + " 筆新聞";
     total.hidden = false;
   }
-  displayArticleFilters(results.items);
+  const eligibleCount = displayArticleFilters(results.items);
+  byId("generate-events").disabled = eligibleCount === 0;
+  if (!eligibleCount) {
+    byId("event-batch-status").textContent = "這次搜尋沒有可分群的新聞。";
+  }
 
   const followUp = byId("follow-up");
   followUp.hidden = !results.followUps.length;
@@ -536,9 +692,20 @@ async function loadRun(id, version, refreshHistory = false) {
       return;
     }
     if (run.downloads.json) {
-      const results = await request(runPath(id) + "/results");
+      const [results, savedEvents] = await Promise.all([
+        request(runPath(id) + "/results"),
+        request(runPath(id) + "/news-events").catch((error) => ({
+          error: error.message,
+        })),
+      ]);
       if (version !== runVersion) return;
       displayResults(run, results);
+      if (savedEvents?.groups) {
+        displayEventBatch(savedEvents, true);
+        selectResultView(true);
+      } else if (savedEvents?.error) {
+        byId("event-batch-status").textContent = savedEvents.error;
+      }
       showLastSearchNote(run);
     }
     if (refreshHistory) void loadHistory().catch(showHistoryError);
@@ -559,7 +726,17 @@ function selectRun(id, navigation = "push") {
   clearTimeout(pollTimer);
   expandedSources.clear();
   const version = ++runVersion;
+  eventController?.abort();
+  eventController = undefined;
+  hasSavedEvents = false;
   runId = id || undefined;
+  selectResultView(false);
+  byId("generate-events").disabled = true;
+  byId("generate-events").textContent = "產生事件群";
+  byId("stop-events").hidden = true;
+  byId("event-log").hidden = true;
+  byId("event-results").replaceChildren();
+  byId("event-batch-status").textContent = "按「產生事件群」查看分群結果。";
   displayProgressLog();
   byId("last-search-note").hidden = true;
   if (navigation === "push" && location.search !== (id ? runLink(id) : "")) {
@@ -586,6 +763,19 @@ form.addEventListener("change", () => {
   updateSourceControls();
   saveDraft();
 });
+byId("generate-events").addEventListener("click", generateEvents);
+byId("stop-events").addEventListener("click", () => eventController?.abort());
+byId("result-heading").addEventListener("click", () => selectResultView(false));
+byId("events-after").addEventListener("click", () => selectResultView(true));
+byId("result-tabs").addEventListener("keydown", (event) => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const grouped =
+    event.key === "End" ||
+    (event.key !== "Home" && event.target.id === "result-heading");
+  selectResultView(grouped);
+  byId(grouped ? "events-after" : "result-heading").focus();
+});
 selectAllSources.addEventListener("click", () => setSources(true));
 clearSources.addEventListener("click", () => setSources(false));
 topicSelect.addEventListener("change", renderKeywords);
@@ -593,6 +783,7 @@ keywordFilter.addEventListener("input", renderKeywords);
 byId("last-search-link").addEventListener("click", (event) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
+  selectResultView(false);
   byId("result-heading").focus();
 });
 historySelect.addEventListener("change", () => selectRun(historySelect.value));

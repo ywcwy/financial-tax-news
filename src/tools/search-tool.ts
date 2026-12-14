@@ -29,7 +29,12 @@ export interface SourceDefinition {
   section?: string;
   validateWindow?(window: SearchWindow): void;
   createArticleLeadReader?():
-    ((url: string, title: string) => Promise<string | undefined>) | undefined;
+    | ((
+        url: string,
+        title: string,
+        signal?: AbortSignal,
+      ) => Promise<string | undefined>)
+    | undefined;
   createTool(topics?: readonly MediaSearchTopic[]): SearchTool;
 }
 

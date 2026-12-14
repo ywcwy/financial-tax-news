@@ -4,7 +4,8 @@ export function geminiNewsEmbeddings(apiKey: string): NewsEmbeddings {
   const model = "gemini-embedding-2";
   return {
     model,
-    async embed(text) {
+    async embed(text, signal) {
+      const timeout = AbortSignal.timeout(30_000);
       const response = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:embedContent`,
         {
@@ -14,7 +15,7 @@ export function geminiNewsEmbeddings(apiKey: string): NewsEmbeddings {
             "x-goog-api-key": apiKey,
           },
           body: JSON.stringify({ content: { parts: [{ text }] } }),
-          signal: AbortSignal.timeout(30_000),
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         },
       );
       if (!response.ok)

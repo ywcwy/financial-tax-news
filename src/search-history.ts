@@ -67,6 +67,7 @@ export function resultView(
   json: string | undefined,
   hits: PublicationHit[],
   runSources: RunSummary["sources"],
+  withDescriptions = false,
 ) {
   const data = json === undefined ? undefined : readExport(json);
   const sources = exportSources(data);
@@ -144,6 +145,7 @@ export function resultView(
             url,
             publicationDate,
             keywords,
+            description,
             contentTags,
           }) => {
             const snapshot = snapshotsByPublication.get(
@@ -156,6 +158,13 @@ export function resultView(
               url,
               publicationDate,
               keywords,
+              ...(withDescriptions && {
+                description:
+                  description ??
+                  (snapshot?.title === title
+                    ? snapshot.description
+                    : undefined),
+              }),
               contentTags:
                 contentTags ??
                 (publisher?.kind === "government"

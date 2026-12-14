@@ -26,6 +26,7 @@ export type PublicationHit = {
   url: string;
   publicationDate: string;
   keywords: string[];
+  description?: string;
   contentTags?: string[];
 };
 

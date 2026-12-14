@@ -475,9 +475,70 @@ input[type="checkbox"] {
   overflow-wrap: anywhere;
 }
 
-.result-heading {
-  font-size: 0.95rem;
-  margin: 0px 0px 12px;
+.result-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.result-tabs [role="tab"] {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.result-tabs [aria-selected="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 680;
+}
+
+.event-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+#stop-events {
+  background: var(--surface);
+  border: 1px solid #bf9b90;
+  border-radius: 7px;
+  color: #813c2d;
+  cursor: pointer;
+  padding: 8px 12px;
+}
+
+.event-log {
+  margin-block: 8px 14px;
+}
+
+.event-log summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+#event-batch-status {
+  margin-bottom: 8px;
+}
+
+.event-members {
+  margin-top: 8px;
+}
+
+.event-members summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.event-members ol {
+  margin-block: 0;
+  padding-inline-start: 22px;
 }
 
 .result-tags {

@@ -109,17 +109,75 @@
             tabindex="-1"
             hidden
           >
-            <h3 id="result-heading" class="result-heading" tabindex="-1">
-              共 <span id="result-count" aria-live="polite"></span>
-            </h3>
             <div
-              id="result-tags"
-              class="result-tags"
-              role="group"
-              aria-label="依標籤篩選新聞"
+              id="result-tabs"
+              class="result-tabs"
+              role="tablist"
+              aria-label="搜尋結果檢視"
+            >
+              <button
+                id="result-heading"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                aria-controls="search-result-panel"
+              >
+                本次搜尋 · 共
+                <span id="result-count" aria-live="polite"></span>
+              </button>
+              <button
+                id="events-after"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="event-result-panel"
+                tabindex="-1"
+              >
+                事件分群
+              </button>
+            </div>
+            <div
+              id="search-result-panel"
+              role="tabpanel"
+              aria-labelledby="result-heading"
+            >
+              <div
+                id="result-tags"
+                class="result-tags"
+                role="group"
+                aria-label="依標籤篩選新聞"
+                hidden
+              ></div>
+              <div id="articles"></div>
+            </div>
+            <div
+              id="event-result-panel"
+              role="tabpanel"
+              aria-labelledby="events-after"
               hidden
-            ></div>
-            <div id="articles"></div>
+            >
+              <div class="event-actions">
+                <button
+                  type="button"
+                  id="generate-events"
+                  class="primary"
+                  disabled
+                >
+                  產生事件群
+                </button>
+                <button type="button" id="stop-events" hidden>停止分群</button>
+              </div>
+              <p id="event-batch-status" class="hint" role="status"></p>
+              <details id="event-log" class="search-log event-log" hidden>
+                <summary>分群紀錄</summary>
+                <pre
+                  id="event-log-lines"
+                  tabindex="0"
+                  aria-label="分群紀錄"
+                ></pre>
+              </details>
+              <div id="event-results"></div>
+            </div>
             <details id="follow-up" class="follow-up">
               <summary id="follow-up-summary"></summary>
               <ul id="follow-up-items"></ul>
