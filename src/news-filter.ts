@@ -268,6 +268,7 @@ export function newsFilter(
       return {
         run: run ?? null,
         decisions,
+        previousOverrides: store.previousOverrides(id),
         exclusionTags: rules.tags,
         errors: latest ? store.errors(latest.id) : [],
       };

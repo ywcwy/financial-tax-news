@@ -49,6 +49,7 @@ let filterPollTimer;
 let filterPollVersion = 0;
 let filterView = null;
 let filterDecisions = new Map();
+let previousOverrides = new Map();
 let filterActionPending = false;
 let filterHasArticles = false;
 let filterArticles = [];
@@ -69,9 +70,11 @@ const filterEvidenceLabels = {
 };
 
 function decisionFor(article) {
-  return filterDecisions.get(
-    JSON.stringify([article.sourceId, article.articleKey]),
-  );
+  return filterDecisions.get(filterArticleId(article));
+}
+
+function filterArticleId({ sourceId, articleKey }) {
+  return JSON.stringify([sourceId, articleKey]);
 }
 const expandedSources = new Set();
 
@@ -424,6 +427,37 @@ function appendFilterDecision(row, article, decision) {
     );
   }
   panel.append(details);
+  const history = previousOverrides.get(filterArticleId(article));
+  if (history?.length) {
+    const records = element("details", undefined, "decision-history");
+    records.append(element("summary", "歷次人工改判", "decision-note"));
+    for (const record of history) {
+      const entry = element("div", undefined, "decision-panel");
+      entry.append(
+        element(
+          "p",
+          filterLabels[record.outcome] +
+            " · " +
+            runDate.format(new Date(record.decidedAt)),
+          "decision-note",
+        ),
+        element("p", record.reason, "decision-note"),
+      );
+      appendDecisionTags(entry, record.tags);
+      entry.append(
+        element(
+          "p",
+          "AI 原判定 · " +
+            filterLabels[record.ai.outcome] +
+            " · " +
+            record.ai.reason,
+          "decision-note",
+        ),
+      );
+      records.append(entry);
+    }
+    panel.append(records);
+  }
 }
 
 function appendDecisionTags(panel, values) {
@@ -611,21 +645,30 @@ function displayNewsFilterErrors(errors) {
 }
 
 function displayNewsFilter(view, version) {
-  const changed =
+  const decisionsChanged =
     JSON.stringify(filterView?.decisions) !== JSON.stringify(view.decisions);
+  const historyChanged =
+    JSON.stringify(filterView?.previousOverrides) !==
+    JSON.stringify(view.previousOverrides);
   if (JSON.stringify(filterView?.errors) !== JSON.stringify(view.errors)) {
     displayNewsFilterErrors(view.errors ?? []);
   }
   filterView = view;
-  if (changed) {
+  if (decisionsChanged) {
     filterDecisions = new Map(
-      view.decisions.map((decision) => [
-        JSON.stringify([decision.sourceId, decision.articleKey]),
-        decision,
-      ]),
+      view.decisions.map((decision) => [filterArticleId(decision), decision]),
     );
-    drawFilteredArticles();
   }
+  if (historyChanged) {
+    previousOverrides.clear();
+    for (const record of view.previousOverrides ?? []) {
+      const id = filterArticleId(record);
+      const history = previousOverrides.get(id) ?? [];
+      history.push(record);
+      previousOverrides.set(id, history);
+    }
+  }
+  if (decisionsChanged || historyChanged) drawFilteredArticles();
   updateFilterControls();
   updateEventControls();
   clearTimeout(filterPollTimer);
@@ -1127,6 +1170,7 @@ function selectRun(id, navigation = "push") {
   byId("news-filter-errors").open = false;
   displayNewsFilterErrors([]);
   filterDecisions.clear();
+  previousOverrides.clear();
   filterActionPending = false;
   filterHasArticles = false;
   filterArticles = [];

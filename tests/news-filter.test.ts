@@ -230,12 +230,14 @@ test(
       "仍待確認",
     ]);
     const rerun = deferred<void>();
+    const embeddingStarted = deferred<void>();
+    const embeddingRelease = deferred<void>();
     let rerunning = false;
     const embedded: string[] = [];
     const options: Parameters<typeof createSearchServer>[2] = {
       async newsClassifier({ title }) {
         if (rerunning) await rerun.promise;
-        return title === "AI 保留"
+        return title === "AI 保留" && !rerunning
           ? { outcome: "keep", reason: "具體申報義務。" }
           : { outcome: "exclude", reason: "找不到適用標籤。" };
       },
@@ -243,6 +245,10 @@ test(
         model: "test",
         async embed(text) {
           embedded.push(text);
+          if (text.includes("待確認的官方解釋")) {
+            embeddingStarted.resolve();
+            await embeddingRelease.promise;
+          }
           return [1, 0];
         },
       },
@@ -318,6 +324,26 @@ test(
       await service.close();
       service = await serve(options);
       assert.deepEqual(await service.request(), both);
+
+      const outdatedBatch = service.events("POST");
+      await embeddingStarted.promise;
+      const edited = await save({ ...exclude, ...key(1) });
+      assert.ok(
+        edited.decisions.some(
+          (item: typeof decision) =>
+            item.articleKey === keep.articleKey &&
+            item.effectiveOutcome === "exclude",
+        ),
+      );
+      const latestBatch = await service.events("POST");
+      assert.deepEqual(urls(latestBatch), [origin + "/2"]);
+      embeddingRelease.resolve();
+      assert.deepEqual(urls(await outdatedBatch), [
+        origin + "/1",
+        origin + "/2",
+      ]);
+      assert.deepEqual(await service.events("GET"), latestBatch);
+      const restored = await save(keep);
       const updatedBatch = await service.events("POST");
       assert.deepEqual(urls(updatedBatch), [origin + "/1", origin + "/2"]);
       assert.equal(embedded.length, 2);
@@ -326,7 +352,7 @@ test(
       rerunning = true;
       await service.request(runId, "rerun");
       const during = await service.request();
-      assert.deepEqual(during.decisions, both.decisions);
+      assert.deepEqual(during.decisions, restored.decisions);
       await service.events("POST", 409);
       assert.deepEqual(await service.events("GET"), updatedBatch);
       rerun.resolve();
@@ -334,10 +360,19 @@ test(
       assert.ok(
         latest.decisions.every((item: typeof decision) => !item.manual),
       );
+      const prior = latest.previousOverrides.find(
+        (item: typeof decision) => item.articleKey === keep.articleKey,
+      );
+      assert.equal(prior.reason, "原文明列申報義務。");
+      assert.equal(prior.ai.outcome, "pending");
+      assert.equal(prior.ai.reason, "找不到適用標籤。");
+      assert.deepEqual((await service.request(otherId)).previousOverrides, []);
       await save(keep, 409);
-      assert.deepEqual(urls(await service.events("POST")), [origin + "/2"]);
+      assert.deepEqual(urls(await service.events("POST")), []);
+      assert.deepEqual(urls(await service.events("GET")), []);
     } finally {
       rerun.resolve();
+      embeddingRelease.resolve();
       await service.close();
     }
   },

@@ -686,6 +686,10 @@ input[type="checkbox"] {
   gap: 0.4rem 0.75rem;
 }
 
+.decision-history summary {
+  cursor: pointer;
+}
+
 #filter-override {
   width: min(34rem, calc(100% - 2rem));
   max-height: calc(100% - 2rem);

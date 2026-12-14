@@ -219,6 +219,35 @@ export function newsFilterStore(
   return {
     latest,
     decisions,
+    previousOverrides(searchRunId: string) {
+      return db
+        .prepare(
+          `
+        SELECT manual.source_id, manual.article_key, manual.outcome,
+          manual.reason, manual.tags, manual.decided_at, manual.ai_decision
+        FROM news_filter_overrides AS manual
+        JOIN news_filter_decisions AS decision
+          ON decision.search_run_id = manual.search_run_id
+          AND decision.source_id = manual.source_id
+          AND decision.article_key = manual.article_key
+        WHERE manual.search_run_id = ? AND manual.filter_run_id <> decision.filter_run_id
+        ORDER BY manual.decided_at DESC, manual.rowid DESC
+      `,
+        )
+        .all(searchRunId)
+        .map((row) => ({
+          sourceId: String(row.source_id),
+          articleKey: String(row.article_key),
+          outcome: row.outcome as ManualFilterDecision["outcome"],
+          reason: String(row.reason),
+          tags: JSON.parse(String(row.tags)) as string[],
+          decidedAt: String(row.decided_at),
+          ai: JSON.parse(String(row.ai_decision)) as {
+            outcome: "pending";
+            reason: string;
+          },
+        }));
+    },
     saveOverride(
       searchRunId: string,
       {

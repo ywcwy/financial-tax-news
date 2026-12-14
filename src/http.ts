@@ -86,7 +86,10 @@ type SearchRequest = {
   threshold?: unknown;
 };
 
-async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+async function readJsonBody(
+  request: IncomingMessage,
+  invalidJsonMessage = "請提供有效的 JSON。",
+): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
@@ -100,14 +103,16 @@ async function readJsonBody(request: IncomingMessage): Promise<unknown> {
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
-    throw new RequestError(400, "請提供有效的 JSON。");
+    throw new RequestError(400, invalidJsonMessage);
   }
 }
 
 async function readSearchRequest(
   request: IncomingMessage,
 ): Promise<SearchRequest> {
-  const json = await readJsonBody(request);
+  const invalidDates =
+    "請提供 JSON 格式的 start 和 end，日期須為有效的 YYYY-MM-DD 且起日不得晚於訖日。";
+  const json = await readJsonBody(request, invalidDates);
   try {
     const body = json as Record<string, unknown> | null;
     if (typeof body?.start !== "string" || typeof body?.end !== "string") {
@@ -120,10 +125,7 @@ async function readSearchRequest(
       threshold: body.threshold,
     };
   } catch {
-    throw new RequestError(
-      400,
-      "請提供 JSON 格式的 start 和 end，日期須為有效的 YYYY-MM-DD 且起日不得晚於訖日。",
-    );
+    throw new RequestError(400, invalidDates);
   }
 }
 
@@ -237,6 +239,7 @@ export function createSearchServer(
   let active: { id: string; completion: Promise<unknown> } | undefined;
   let latestLog: { runId: string; messages: string[] } | undefined;
   const pendingBatches = new Set<Promise<unknown>>();
+  const latestRunBatch = new Map<string, symbol>();
 
   async function sendEventBatch(
     request: IncomingMessage,
@@ -249,6 +252,9 @@ export function createSearchServer(
     if (!runs.clusterNewsBatch) {
       throw new RequestError(503, "尚未設定新聞事件分群的 Gemini API 金鑰。");
     }
+    const runId = runBatch?.runId;
+    const generation = Symbol();
+    if (runId) latestRunBatch.set(runId, generation);
     const controller = new AbortController();
     const { signal } = controller;
     const cancelOnDisconnect = () => {
@@ -282,7 +288,9 @@ export function createSearchServer(
     try {
       const result = await batch;
       if (signal.aborted || response.destroyed) return;
-      if (runBatch) runs.saveSearchEventResult(runBatch.runId, result);
+      if (runId && latestRunBatch.get(runId) === generation) {
+        runs.saveSearchEventResult(runId, result);
+      }
       if (!streaming) return sendJson(response, 200, result);
       write({ type: "result", result });
       response.end();
@@ -300,6 +308,9 @@ export function createSearchServer(
     } finally {
       response.removeListener("close", cancelOnDisconnect);
       pendingBatches.delete(batch);
+      if (runId && latestRunBatch.get(runId) === generation) {
+        latestRunBatch.delete(runId);
+      }
     }
   }
 
@@ -499,8 +510,8 @@ export function createSearchServer(
         return sendJson(response, 200, runs.getSearchEventResult(id));
       }
       const { run, artifacts } = found;
-      const filterView = filter.view(id);
-      if (filterView.run && filterView.run.status !== "complete") {
+      const latestFilter = runs.newsFilter.latest(id);
+      if (latestFilter && latestFilter.status !== "complete") {
         throw new RequestError(409, "請先完成最新一輪新聞篩選，再產生事件群。");
       }
       const hits = runs.getPublicationHits(id, true);
@@ -512,11 +523,12 @@ export function createSearchServer(
       }
       const results = resultView(artifacts?.json, hits, run.sources, true);
       const kept = new Set(
-        filterView.decisions
+        runs.newsFilter
+          .decisions(id)
           .filter(({ effectiveOutcome }) => effectiveOutcome === "keep")
           .map(filterArticleId),
       );
-      const items = filterView.run
+      const items = latestFilter
         ? filterSnapshotItems(artifacts?.json, run.sources).filter((item) =>
             kept.has(filterArticleId(item)),
           )
@@ -545,7 +557,7 @@ export function createSearchServer(
           contentTags,
         };
       });
-      if (!articles.length && !filterView.run) {
+      if (!articles.length && !latestFilter) {
         throw new RequestError(409, "這次搜尋沒有可分群的新聞。");
       }
       const sourceIds = new Set(articles.map(({ sourceId }) => sourceId));
