@@ -219,6 +219,21 @@ export function newsFilterStore(
   return {
     latest,
     decisions,
+    completedKeeps(searchRunId: string, expectedFilterRunId: string) {
+      return transaction(() => {
+        const run = latest(searchRunId);
+        if (run?.status !== "complete" || run.id !== expectedFilterRunId)
+          return;
+        return new Set(
+          decisions(searchRunId)
+            .filter(
+              ({ filterRunId, effectiveOutcome }) =>
+                filterRunId === run.id && effectiveOutcome === "keep",
+            )
+            .map(filterArticleId),
+        );
+      });
+    },
     previousOverrides(searchRunId: string) {
       return db
         .prepare(

@@ -1011,6 +1011,8 @@ function updateEventControls() {
 }
 
 function displayResults(run, results) {
+  byId("evaluation-run-link").href = "/evaluation" + runLink(run.runId);
+  byId("evaluation-run-link-row").hidden = false;
   const sources = new Map(run.sources.map(({ id, name }) => [id, name]));
   const singleSourceId =
     run.sources.length === 1 ? run.sources[0].id : undefined;
@@ -1223,6 +1225,7 @@ function selectRun(id, navigation = "push") {
   historySelect.value = id ?? "";
   byId("results").hidden = true;
   byId("run-detail").hidden = true;
+  byId("evaluation-run-link-row").hidden = true;
   byId("run-message").textContent = id
     ? "載入搜尋執行…"
     : "尚無顯示的搜尋執行。";

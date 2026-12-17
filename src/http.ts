@@ -33,6 +33,11 @@ import {
   type ManualFilterDecision,
 } from "./news-filter-store.ts";
 import { newsFilterRules, type NewsFilterRules } from "./news-filter-rules.ts";
+import {
+  EvaluationError,
+  evaluationRequest,
+  openEvaluationBatches,
+} from "./evaluation-batches.ts";
 
 function articleIdentity(item: ReturnType<typeof resultView>["items"][number]) {
   return {
@@ -59,9 +64,15 @@ const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/search-ui.css", ["search-ui.css", "text/css; charset=utf-8"]],
   ["/search-ui.js", ["search-ui.js", "text/javascript; charset=utf-8"]],
+  ["/evaluation", ["evaluation.html", "text/html; charset=utf-8"]],
+  ["/evaluation.css", ["evaluation.css", "text/css; charset=utf-8"]],
+  ["/evaluation.js", ["evaluation.js", "text/javascript; charset=utf-8"]],
   ["/tax-leopard.png", ["tax-leopard.png", "image/png"]],
 ]);
 const maxProgressMessages = 200;
+const evaluationBatchPath = new RegExp(
+  `^/evaluation-batches/(${runIdPattern})(?:/articles/(${runIdPattern}))?$`,
+);
 
 function sendJson(response: ServerResponse, status: number, body: unknown) {
   response.writeHead(status, {
@@ -240,6 +251,71 @@ export function createSearchServer(
   let latestLog: { runId: string; messages: string[] } | undefined;
   const pendingBatches = new Set<Promise<unknown>>();
   const latestRunBatch = new Map<string, symbol>();
+  let evaluationBatches: ReturnType<typeof openEvaluationBatches> | undefined;
+  const batches = () =>
+    (evaluationBatches ??= openEvaluationBatches(outputDirectory));
+
+  async function createEvaluation(request: IncomingMessage) {
+    const {
+      searchRunId,
+      filterRunId,
+      purpose,
+      adjustmentBatchId,
+      start,
+      end,
+      sourceIds,
+    } = evaluationRequest(await readJsonBody(request));
+    const found = history.getRun(searchRunId);
+    if (!found) throw new RequestError(404, "找不到這次搜尋。");
+    const { run, artifacts } = found;
+    const kept = runs.newsFilter.completedKeeps(searchRunId, filterRunId);
+    if (!artifacts || !kept) {
+      throw new RequestError(409, "請選擇最新且已完成的新聞篩選。");
+    }
+    const selected = run.sources.filter(({ id }) => sourceIds.includes(id));
+    if (
+      start < run.window.start ||
+      end > run.window.end ||
+      selected.length !== sourceIds.length
+    ) {
+      throw new RequestError(400, "日期和來源須在所選搜尋的範圍內。");
+    }
+    const selectedIds = new Set(
+      selected.map((source) => publicationSourceId(source) ?? source.id),
+    );
+    const candidates = filterSnapshotItems(artifacts.json, run.sources)
+      .filter(
+        (item) =>
+          kept.has(filterArticleId(item)) &&
+          selectedIds.has(item.sourceId) &&
+          item.publicationDate >= start &&
+          item.publicationDate <= end,
+      )
+      .map(({ sourceId, articleKey, title, url, publicationDate }) => ({
+        sourceId,
+        articleKey,
+        title,
+        url,
+        publicationDate,
+      }));
+    if (!candidates.length) {
+      throw new RequestError(409, "指定日期和來源沒有保留的文章。");
+    }
+    return batches().create(
+      {
+        searchRunId,
+        filterRunId,
+        purpose,
+        adjustmentBatchId,
+        window: { start, end, timeZone: run.window.timeZone },
+        sources: selected.map(({ id, name, section }) => ({
+          id,
+          name: [name, section].filter(Boolean).join(" · "),
+        })),
+      },
+      candidates,
+    );
+  }
 
   async function sendEventBatch(
     request: IncomingMessage,
@@ -339,6 +415,25 @@ export function createSearchServer(
     }
     if (request.method === "GET" && path === "/search-runs") {
       return sendJson(response, 200, history.listRuns());
+    }
+    if (path === "/evaluation-batches") {
+      if (request.method === "GET") {
+        return sendJson(response, 200, batches().list());
+      }
+      if (request.method === "POST") {
+        return sendJson(response, 201, await createEvaluation(request));
+      }
+    }
+    const evaluationMatch = path?.match(evaluationBatchPath);
+    if (evaluationMatch) {
+      const [, id, articleId] = evaluationMatch;
+      if (request.method === "GET" && !articleId) {
+        return sendJson(response, 200, batches().get(id));
+      }
+      if (request.method === "POST" && articleId) {
+        const body = await readJsonBody(request);
+        return sendJson(response, 200, batches().annotate(id, articleId, body));
+      }
     }
     if (request.method === "POST" && path === "/news-events") {
       const {
@@ -630,7 +725,7 @@ export function createSearchServer(
 
   const server = createServer((request, response) => {
     void route(request, response).catch((error) => {
-      if (error instanceof RequestError) {
+      if (error instanceof RequestError || error instanceof EvaluationError) {
         return sendJson(response, error.status, { error: error.message });
       }
       console.error(error);
@@ -638,6 +733,7 @@ export function createSearchServer(
     });
   });
   server.once("close", () => {
+    evaluationBatches?.close();
     void Promise.allSettled([
       active?.completion,
       ...pendingBatches,

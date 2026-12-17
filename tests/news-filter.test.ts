@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
+import { chromium } from "playwright";
 import { geminiNewsClassifier } from "../src/gemini-news-filter.ts";
 import { createSearchServer } from "../src/http.ts";
 import { openSearchRuns } from "../src/search-runs.ts";
@@ -101,6 +102,7 @@ async function fixture(
       return response.json();
     }
     return {
+      base,
       request,
       async events(method: "GET" | "POST", status = 200) {
         const response = await fetch(
@@ -130,6 +132,137 @@ async function fixture(
   }
   return { runId, otherId, serve, directory };
 }
+
+test(
+  "annotates fixed evaluation batches in the browser and resumes after a restart",
+  { timeout: 30_000, skip: !process.env.RUN_BROWSER_TESTS },
+  async (t) => {
+    const { runId, otherId, serve } = await fixture(t, [
+      "人工判定保留",
+      "另一來源的報導",
+      "原文無法查閱",
+      "待確認的文章",
+    ]);
+    let rerunning = false;
+    const options: Parameters<typeof createSearchServer>[2] = {
+      async newsClassifier({ title }) {
+        return !rerunning &&
+          (title === "另一來源的報導" || title === "原文無法查閱")
+          ? { outcome: "keep", reason: "具體申報義務。" }
+          : { outcome: "exclude", reason: "找不到適用標籤。" };
+      },
+    };
+    let service = await serve(options);
+    try {
+      const browser = await chromium.launch();
+      try {
+        const page = await browser.newPage();
+        const search = (id: string) => service.base + "/?run=" + id;
+        await page.goto(search(runId));
+        await page
+          .getByRole("link", { name: "從本次搜尋建立評估批次" })
+          .click();
+        await page.getByText("請先在歷史查詢完成最新一輪新聞篩選。").waitFor();
+        assert.equal(
+          await page.getByRole("button", { name: "建立評估批次" }).count(),
+          0,
+        );
+
+        for (const id of [runId, otherId]) {
+          await service.request(id, "start");
+          let view = await service.request(id);
+          while (view.run?.status !== "complete") {
+            await setTimeout(10);
+            view = await service.request(id);
+          }
+          await service.request(id, "override", 200, {
+            articleKey: origin + "/0",
+            sourceId: "media",
+            filterRunId: view.run.id,
+            outcome: "keep",
+            reason: "人工複核後保留。",
+            tags: [],
+          });
+        }
+
+        await page.reload();
+        await page.getByLabel("訖日").fill(window.start);
+        await page.getByRole("button", { name: "建立評估批次" }).click();
+        await page.getByText("已處理 0 / 3 篇").waitFor();
+        const adjustmentUrl = page.url();
+        assert.equal(
+          await page
+            .getByRole("link", { name: "人工判定保留" })
+            .getAttribute("href"),
+          origin + "/0",
+        );
+        assert.equal(await page.getByText("待確認的文章").count(), 0);
+        const form = (title: string) =>
+          page.getByRole("form", { name: "標註 " + title });
+        const action = (title: string) => form(title).getByLabel("標註方式");
+        const save = (title: string) =>
+          form(title).getByRole("button", { name: "儲存標註" }).click();
+        await action("人工判定保留").selectOption("create-event");
+        await form("人工判定保留").getByLabel("事件名稱").fill("申報規定發布");
+        await save("人工判定保留");
+        await page.getByText("已處理 1 / 3 篇").waitFor();
+        await action("另一來源的報導").selectOption("join-event");
+        await form("另一來源的報導")
+          .getByRole("combobox", { name: "事件群", exact: true })
+          .selectOption({ label: "申報規定發布" });
+        await save("另一來源的報導");
+        await page.getByText("已處理 2 / 3 篇").waitFor();
+        await action("原文無法查閱").selectOption("exclude");
+        await form("原文無法查閱").getByLabel("排除原因").fill("原文連結失效");
+        await save("原文無法查閱");
+        await page.getByText("已處理 3 / 3 篇").waitFor();
+
+        await page.goto(search(otherId));
+        await page
+          .getByRole("link", { name: "從本次搜尋建立評估批次" })
+          .click();
+        await page.getByLabel("批次用途").selectOption("validation");
+        await page.getByRole("checkbox", { name: "government" }).uncheck();
+        await page.getByRole("button", { name: "建立評估批次" }).click();
+        await page.getByText("已處理 0 / 2 篇").waitFor();
+        const validationUrl = page.url();
+        assert.equal(await page.getByText("另一來源的報導").count(), 0);
+        await action("人工判定保留").selectOption("duplicate");
+        await form("人工判定保留")
+          .getByLabel("重複事件群")
+          .selectOption({ label: "申報規定發布" });
+        await save("人工判定保留");
+        await page.getByText("排除 · 申報規定發布 · 跨批重複事件").waitFor();
+
+        rerunning = true;
+        await service.request(runId, "rerun");
+        await service.until("complete");
+        await service.close();
+        service = await serve(options);
+        await page.close();
+        const reopened = await browser.newPage();
+        const restore = (url: string) =>
+          service.base + new URL(url).pathname + new URL(url).search;
+        await reopened.goto(restore(adjustmentUrl));
+        await reopened.getByText("已處理 3 / 3 篇").waitFor();
+        assert.equal(
+          await reopened.getByText("已標註 · 申報規定發布").count(),
+          2,
+        );
+        await reopened.getByText("排除 · 原文連結失效").waitFor();
+        await reopened.goto(restore(validationUrl));
+        await reopened
+          .getByText("排除 · 申報規定發布 · 跨批重複事件")
+          .waitFor();
+        await reopened.getByText("已處理 1 / 2 篇").waitFor();
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await service.close();
+    }
+  },
+);
 
 test(
   "filters a search independently, records evidence and restores results",

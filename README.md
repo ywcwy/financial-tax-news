@@ -168,13 +168,21 @@ curl http://127.0.0.1:3000/news-events \
 
 回傳 `model`、`window`、`sourceIds`、`threshold` 和 `groups`。每群包含 `representative` 與 `articles`，其中各篇保有 `url` 和 `contentTags`。`titleOnly: true` 表示僅使用標題，單篇事件也會回傳。未設定金鑰時回傳 `503`，無法取得有效向量時回傳 `502`。再次請求會重用已成功快取的向量。
 
+### 評估批次與人工事件標註
+
+在「歷史查詢」選取一筆已完成最新一輪新聞篩選的搜尋，再按「從本次搜尋建立評估批次」。可以指定批次用途、刊登日期和搜尋來源。系統保留當時有效判定為「保留」的文章，包含人工改判。每篇可建立或加入事件群，或填寫排除原因。獨立驗證批次也可以排除門檻調整批次已標註的事件。
+
+從「評估批次」可重新開啟已保存的標註。候選清單和人工標註存於 `OUTPUT_DIR/event-evaluation.sqlite`（預設為 `./output/event-evaluation.sqlite`），原文透過連結查閱。執行離線瀏覽器測試需安裝 Playwright Chromium，並使用 `RUN_BROWSER_TESTS=1 node --test tests/news-filter.test.ts`。
+
 ## 容器部署
 
 ```sh
 docker build -t financial-tax-news .
 docker run --rm -p 127.0.0.1:3000:3000 \
   -v financial-tax-news-data:/data \
-  -v "$PWD/output:/app/output:ro" financial-tax-news
+  -v "$PWD/output:/app/output" financial-tax-news
 ```
 
 部署一個服務實例，並將 `DATA_DIR` 掛到可寫入的持久磁碟，讓 SQLite 中的執行紀錄和兩份輸出能跨重啟保留。若 CLI 在容器外執行，將它的 `DATA_DIR` 指向同一份資料庫，或在容器中執行 CLI 並為 CLI 匯出提供可寫入的目錄。主機環境預設 `HOST=127.0.0.1`、`PORT=3000`、`DATA_DIR=./data`，容器預設 `HOST=0.0.0.0`、`PORT=3000`、`DATA_DIR=/data`。此版本的 API 沒有身分驗證，部署在私有網路或由具身分驗證的閘道對外提供。
+
+使用評估批次時，將 `OUTPUT_DIR`（容器預設為 `/app/output`）掛到容器使用者可寫入的持久目錄。
