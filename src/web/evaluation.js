@@ -279,6 +279,7 @@ function showBatch(initial, adjustment) {
       ["create-event", "建立事件群"],
       ["join-event", "加入既有事件群"],
       ["exclude", "排除文章"],
+      ["original-unavailable", "排除（無法查閱原文）"],
     ];
     if (adjustment?.events.length) {
       actionOptions.push(["duplicate", "排除跨批重複事件"]);

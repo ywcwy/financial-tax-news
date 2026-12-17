@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { FilterArticleKey } from "./news-filter-store.ts";
@@ -29,7 +29,12 @@ type BatchMetadata = {
 
 type Annotation =
   | { kind: "event"; eventId: string }
-  | { kind: "excluded"; reason: string; eventId?: string };
+  | {
+      kind: "excluded";
+      reason: string;
+      eventId?: string;
+      originalUnavailable?: true;
+    };
 
 type Candidate = FilterArticleKey & {
   title: string;
@@ -78,10 +83,19 @@ export function readFinalizedEvaluationBatch(
   outputDirectory: string,
   id: string,
 ) {
-  const db = new DatabaseSync(join(outputDirectory, databaseName), {
-    readOnly: true,
-  });
+  const path = join(outputDirectory, databaseName);
+  if (!existsSync(path)) return;
+  const db = new DatabaseSync(path, { readOnly: true });
   try {
+    if (
+      !db
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'evaluation_finalizations'",
+        )
+        .get()
+    ) {
+      return;
+    }
     return frozenBatch(db, id);
   } finally {
     db.close();
@@ -241,6 +255,13 @@ export function openEvaluationBatches(outputDirectory: string) {
       return {
         kind: "excluded",
         reason: requiredText(reason, 500, "請填寫 1 至 500 字的排除原因。"),
+      };
+    }
+    if (action === "original-unavailable") {
+      return {
+        kind: "excluded",
+        reason: "無法查閱原文",
+        originalUnavailable: true,
       };
     }
     if (action === "create-event") {

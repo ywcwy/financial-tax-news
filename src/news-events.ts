@@ -107,22 +107,27 @@ function ambiguousClusters(
   return ambiguous;
 }
 
-async function eventGroups(
-  articles: EmbeddedArticle[],
-  threshold: number,
+export async function eventDistances(
+  vectors: readonly number[][],
   signal?: AbortSignal,
 ) {
   const distances: number[][] = [];
-  for (const [i, { vector }] of articles.entries()) {
+  for (const [i, vector] of vectors.entries()) {
     if (i % 16 === 0) await setImmediate(undefined, { signal });
     distances.push(
-      articles.map(({ vector: other }, j) =>
-        j === i ? 0 : cosineDistance(vector, other),
-      ),
+      vectors.map((other, j) => (j === i ? 0 : cosineDistance(vector, other))),
     );
   }
+  return distances;
+}
+
+export async function clusterEventMembers(
+  distances: readonly number[][],
+  threshold: number,
+  signal?: AbortSignal,
+) {
   const linkage = distances.map((row) => [...row]);
-  const clusters = articles.map((_, index) => [index]);
+  const clusters = distances.map((_, index) => [index]);
   const active = new Set(clusters.keys());
 
   while (active.size > 1) {
@@ -157,35 +162,44 @@ async function eventGroups(
     }
   }
 
-  return clusters
-    .filter((members) => members.length > 0)
-    .map((members) => {
-      members.sort((a, b) => a - b);
-      const scores = members.map((a) =>
-        members.reduce((sum, b) => sum + distances[a][b], 0),
-      );
-      // Every candidate has the same denominator, so minimizing the sum gives the medoid.
-      const minimum = Math.min(...scores);
-      const [representative] = members
-        .filter(
-          (_, i) => Math.abs(scores[i] - minimum) <= 1e-12 * members.length,
-        )
-        .sort((a, b) => {
-          const left = articles[a].article;
-          const right = articles[b].article;
-          const urlOrder =
-            left.url < right.url ? -1 : Number(left.url > right.url);
-          return (
-            Number(left.titleOnly) - Number(right.titleOnly) ||
-            left.publicationDate.localeCompare(right.publicationDate) ||
-            urlOrder
-          );
-        });
-      return {
-        representative: articles[representative].article,
-        articles: members.map((member) => articles[member].article),
-      };
-    });
+  return clusters.filter((members) => members.length > 0);
+}
+
+async function eventGroups(
+  articles: EmbeddedArticle[],
+  threshold: number,
+  signal?: AbortSignal,
+) {
+  const distances = await eventDistances(
+    articles.map(({ vector }) => vector),
+    signal,
+  );
+  const clusters = await clusterEventMembers(distances, threshold, signal);
+  return clusters.map((members) => {
+    members.sort((a, b) => a - b);
+    const scores = members.map((a) =>
+      members.reduce((sum, b) => sum + distances[a][b], 0),
+    );
+    // Every candidate has the same denominator, so minimizing the sum gives the medoid.
+    const minimum = Math.min(...scores);
+    const [representative] = members
+      .filter((_, i) => Math.abs(scores[i] - minimum) <= 1e-12 * members.length)
+      .sort((a, b) => {
+        const left = articles[a].article;
+        const right = articles[b].article;
+        const urlOrder =
+          left.url < right.url ? -1 : Number(left.url > right.url);
+        return (
+          Number(left.titleOnly) - Number(right.titleOnly) ||
+          left.publicationDate.localeCompare(right.publicationDate) ||
+          urlOrder
+        );
+      });
+    return {
+      representative: articles[representative].article,
+      articles: members.map((member) => articles[member].article),
+    };
+  });
 }
 
 type PendingEmbedding = {

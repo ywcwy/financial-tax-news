@@ -176,6 +176,31 @@ curl http://127.0.0.1:3000/news-events \
 
 所有文章都已標註或排除後，按「定版評估批次」。服務優先重用同一模型與輸入的快取向量，只在缺少向量時使用 Gemini。若中途失敗，可以接續重試。定版後，這份 SQLite 資料庫即可離線讀取已保存的批次、標註、向量輸入和向量。
 
+### 離線評估事件分群
+
+從兩個已定版批次的網址取得 `batch` 後面的 ID，先填門檻調整批次，再填與它配對的獨立驗證批次。兩批使用同一向量模型，人工標註的事件互不重疊。
+
+```sh
+npm run evaluate:events -- <門檻調整批次ID> <獨立驗證批次ID>
+```
+
+指令只讀取 `OUTPUT_DIR/event-evaluation.sqlite`，可在離線、沒有 Gemini 金鑰的環境執行。預設在 `OUTPUT_DIR/evaluations/` 下依批次 ID 建立報表目錄，輸出 `event-evaluation.md` 和 `event-evaluation.json`。也可用 `--output <報表目錄>` 指定位置。
+
+階層式分群在調整批次中選擇合併正確率至少 95%、且找回最多同事件配對的門檻，再用同一門檻跑獨立驗證。若沒有候選達標，報表以 `0.15` 提供診斷比較。K-means 使用相同向量與相同群數。報表附上文章連結，可以核對錯合併和同事件拆分。要統計無法讀原文的篇數，標註時選「排除（無法查閱原文）」。
+
+用合成資料重現整個流程時，先執行下列指令，在隔離的暫存目錄中建立已定版的批次。
+
+```sh
+demo_dir=$(mktemp -d)
+node --disable-warning=ExperimentalWarning tests/fixtures/event-evaluation.ts "$demo_dir"
+```
+
+將上一步印出的兩個 ID 依序帶入 CLI，並把 `OUTPUT_DIR` 指向同一目錄。
+
+```sh
+OUTPUT_DIR="$demo_dir" npm run evaluate:events -- <第一個ID> <第二個ID>
+```
+
 ## 容器部署
 
 ```sh
