@@ -6,6 +6,7 @@ import { geminiEmbeddingModel } from "./gemini-embeddings.ts";
 import {
   newsEmbeddingHash,
   newsEmbeddingInput,
+  newsEmbeddingLead,
   normalizeNewsVector,
   type NewsEmbeddings,
 } from "./news-events.ts";
@@ -36,7 +37,8 @@ export async function finalizeEvaluation(
   const sources = new Map(catalog.map((source) => [source.id, source]));
   const leadReaders = new Map<
     string,
-    ReturnType<NonNullable<SourceDefinition["createArticleLeadReader"]>>
+    | ReturnType<NonNullable<SourceDefinition["createArticleLeadReader"]>>
+    | undefined
   >();
   let dimensions = Object.values(vectors)[0]?.vector.length;
   for (const article of batch.articles) {
@@ -45,21 +47,25 @@ export async function finalizeEvaluation(
       Object.hasOwn(vectors, article.id)
     )
       continue;
-    let lead = (article.description ?? loadDescription(article))?.trim();
-    if (!lead) {
-      try {
-        if (!leadReaders.has(article.sourceId)) {
-          const reader = sources
-            .get(article.sourceId)
-            ?.createArticleLeadReader?.();
-          if (reader) leadReaders.set(article.sourceId, reader);
-        }
-        lead = (
-          await leadReaders.get(article.sourceId)?.(article.url, article.title)
-        )?.trim();
-      } catch {
-        throw new EvaluationError(502, "向量準備失敗，請重試定版。");
-      }
+    let lead;
+    try {
+      lead = await newsEmbeddingLead(
+        article.description ?? loadDescription(article),
+        () => {
+          if (!leadReaders.has(article.sourceId)) {
+            const reader = sources
+              .get(article.sourceId)
+              ?.createArticleLeadReader?.();
+            leadReaders.set(article.sourceId, reader);
+          }
+          return leadReaders.get(article.sourceId)?.(
+            article.url,
+            article.title,
+          );
+        },
+      );
+    } catch {
+      throw new EvaluationError(502, "向量準備失敗，請重試定版。");
     }
     const input = newsEmbeddingInput(article.title, lead);
     const hash = newsEmbeddingHash(input);
@@ -72,6 +78,7 @@ export async function finalizeEvaluation(
         // Fetch a replacement when a stored vector cannot be used.
       }
     }
+    const fromCache = vector !== undefined;
     if (!vector) {
       if (embeddings?.model !== model) {
         throw new EvaluationError(
@@ -87,10 +94,11 @@ export async function finalizeEvaluation(
       } catch {
         throw new EvaluationError(502, "向量準備失敗，請重試定版。");
       }
+    }
+    dimensions = batches.saveVector(id, article.id, { input, vector });
+    if (!fromCache && dimensions === vector.length) {
       cache.saveNewsEmbedding(model, hash, vector);
     }
-    batches.saveVector(id, article.id, { input, vector });
-    dimensions ??= vector.length;
   }
   return batches.finishFinalization(batch);
 }

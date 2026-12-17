@@ -336,7 +336,7 @@ export function openEvaluationBatches(outputDirectory: string) {
         db.prepare(
           "UPDATE evaluation_batches SET articles = ?, events = ? WHERE id = ?",
         ).run(JSON.stringify(batch.articles), JSON.stringify(batch.events), id);
-        return batch;
+        return get(id);
       });
     },
     beginFinalization(id: string, preferredModel: string) {
@@ -369,28 +369,36 @@ export function openEvaluationBatches(outputDirectory: string) {
       });
     },
     saveVector(id: string, articleId: string, embedding: ArticleEmbedding) {
-      transaction(() => {
+      return transaction(() => {
         const progress = storedFinalization(id);
+        if (!progress) throw new EvaluationError(409, "評估批次尚未開始定版。");
+        const existing = progress.vectors[articleId];
+        if (existing) return existing.vector.length;
+        const dimensions = Object.values(progress.vectors)[0]?.vector.length;
         if (
-          !progress ||
-          progress.finalizedAt ||
-          Object.hasOwn(progress.vectors, articleId)
-        )
-          return;
+          dimensions !== undefined &&
+          embedding.vector.length !== dimensions
+        ) {
+          throw new EvaluationError(502, "向量準備失敗，請重試定版。");
+        }
+        if (progress.finalizedAt) return embedding.vector.length;
         progress.vectors[articleId] = embedding;
         db.prepare(
           "UPDATE evaluation_finalizations SET vectors = ? WHERE batch_id = ?",
         ).run(JSON.stringify(progress.vectors), id);
+        return embedding.vector.length;
       });
     },
-    finishFinalization(start: EvaluationBatch) {
+    finishFinalization(batchAtStart: EvaluationBatch) {
       return transaction(() => {
-        const { finalization, ...batch } = get(start.id);
-        if (finalization?.finalizedAt) return get(start.id);
-        const progress = storedFinalization(start.id);
+        const { finalization, ...batch } = get(batchAtStart.id);
+        if (finalization?.finalizedAt) return { ...batch, finalization };
+        const progress = storedFinalization(batchAtStart.id);
         if (
-          JSON.stringify(batch.articles) !== JSON.stringify(start.articles) ||
-          JSON.stringify(batch.events) !== JSON.stringify(start.events) ||
+          JSON.stringify(batch.articles) !==
+            JSON.stringify(batchAtStart.articles) ||
+          JSON.stringify(batch.events) !==
+            JSON.stringify(batchAtStart.events) ||
           !progress ||
           finalization?.prepared !== finalization?.total
         ) {

@@ -340,6 +340,20 @@ test(
         undefined,
       );
 
+      const prepared = progress.articles.find(
+        ({ title }: { title: string }) => title === "補算文章",
+      );
+      const changed = await post(endpoint + "/articles/" + prepared.id, {
+        action: "exclude",
+        reason: "重新確認原文",
+      });
+      assert.equal(changed.finalization.prepared, 1);
+      assert.equal(changed.finalization.total, 2);
+      await post(endpoint + "/articles/" + prepared.id, {
+        action: "join-event",
+        eventId: prepared.annotation.eventId,
+      });
+
       await service.close();
       fail = false;
       service = await serve(options);
@@ -387,6 +401,96 @@ test(
       }
     } finally {
       await service.close();
+    }
+  },
+);
+
+test(
+  "keeps vector dimensions consistent when two services finalize the same batch",
+  { timeout: 5000 },
+  async (t) => {
+    const { runId, directory, serve } = await fixture(t, ["甲", "乙"]);
+    const firstStarted = deferred<void>();
+    const firstVector = deferred<number[]>();
+    const competingStarted = deferred<void>();
+    const competingVector = deferred<number[]>();
+    const remainingStarted = deferred<void>();
+    const remaining = deferred<number[]>();
+    const first = await serve({
+      async newsClassifier() {
+        return { outcome: "keep", reason: "具體申報義務。" };
+      },
+      embeddings: {
+        model: "concurrent",
+        async embed(input) {
+          if (input.includes("Title: 甲")) {
+            firstStarted.resolve();
+            return firstVector.promise;
+          }
+          remainingStarted.resolve();
+          return remaining.promise;
+        },
+      },
+    });
+    const other = await serve({
+      embeddings: {
+        model: "concurrent",
+        async embed(input) {
+          if (!input.includes("Title: 甲")) return [1, 2, 3];
+          competingStarted.resolve();
+          return competingVector.promise;
+        },
+      },
+    });
+    function post(base: string, path: string, body: unknown = {}) {
+      return fetch(base + path, { method: "POST", body: JSON.stringify(body) });
+    }
+    try {
+      await first.request(runId, "start");
+      const filter = await first.until("complete");
+      const created = await post(first.base, "/evaluation-batches", {
+        searchRunId: runId,
+        filterRunId: filter.run.id,
+        purpose: "adjustment",
+        start: window.start,
+        end: window.end,
+        sourceIds: ["media", "government"],
+      });
+      assert.equal(created.status, 201);
+      const batch = await created.json();
+      const endpoint = "/evaluation-batches/" + batch.id;
+      for (const article of batch.articles) {
+        const annotated = await post(
+          first.base,
+          endpoint + "/articles/" + article.id,
+          {
+            action: "create-event",
+            name: article.title,
+          },
+        );
+        assert.equal(annotated.status, 200);
+      }
+
+      const firstRequest = post(first.base, endpoint + "/finalize");
+      await firstStarted.promise;
+      const competingRequest = post(other.base, endpoint + "/finalize");
+      await competingStarted.promise;
+      firstVector.resolve([1, 2]);
+      await remainingStarted.promise;
+      competingVector.resolve([1, 2, 3]);
+      assert.equal((await competingRequest).status, 502);
+      remaining.resolve([1, 2]);
+      assert.equal((await firstRequest).status, 200);
+      const snapshot = readFinalizedEvaluationBatch(directory, batch.id);
+      assert.deepEqual(
+        snapshot?.articles.map(({ embedding }) => embedding?.vector.length),
+        [2, 2],
+      );
+    } finally {
+      firstVector.resolve([1, 2]);
+      competingVector.resolve([1, 2, 3]);
+      remaining.resolve([1, 2]);
+      await Promise.all([first.close(), other.close()]);
     }
   },
 );

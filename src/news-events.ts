@@ -66,6 +66,13 @@ export function newsEmbeddingHash(input: string) {
   return createHash("sha256").update(input).digest("hex");
 }
 
+export async function newsEmbeddingLead(
+  description: string | undefined,
+  readLead: () => Promise<string | undefined | null> | undefined,
+) {
+  return description?.trim() || (await readLead())?.trim() || undefined;
+}
+
 function cosineDistance(a: number[], b: number[]) {
   const similarity = a.reduce((dot, value, index) => dot + value * b[index], 0);
   return (
@@ -261,12 +268,12 @@ export function newsEventBatch(
       const { sourceId, title, url } = publication;
       const label = `[${index + 1}/${publications.length}] ${title}`;
       const readLead = leadReaders.get(sourceId);
-      let lead = description?.trim() || undefined;
-      if (!lead && readLead) {
+      const lead = await newsEmbeddingLead(description, () => {
+        if (!readLead) return;
         onProgress?.(`${label} · 讀取原文導言。`);
-        lead = (await readLead(url, title, signal))?.trim() || undefined;
-        signal?.throwIfAborted();
-      }
+        return readLead(url, title, signal);
+      });
+      signal?.throwIfAborted();
       const input = newsEmbeddingInput(title, lead);
       const hash = newsEmbeddingHash(input);
       const cached = store.getNewsEmbedding(embeddings.model, hash);
