@@ -43,6 +43,15 @@
   font-weight: 650;
 }
 
+.batch-finalization {
+  margin-bottom: 16px;
+}
+
+.batch-finalization .primary {
+  width: auto;
+  margin-bottom: 6px;
+}
+
 .evaluation-article {
   padding-block: 16px;
   border-top: 1px solid var(--line);

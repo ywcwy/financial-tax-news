@@ -38,6 +38,7 @@ import {
   evaluationRequest,
   openEvaluationBatches,
 } from "./evaluation-batches.ts";
+import { finalizeEvaluation } from "./evaluation-finalization.ts";
 
 function articleIdentity(item: ReturnType<typeof resultView>["items"][number]) {
   return {
@@ -72,6 +73,9 @@ const assets = new Map([
 const maxProgressMessages = 200;
 const evaluationBatchPath = new RegExp(
   `^/evaluation-batches/(${runIdPattern})(?:/articles/(${runIdPattern}))?$`,
+);
+const evaluationFinalizePath = new RegExp(
+  `^/evaluation-batches/(${runIdPattern})/finalize$`,
 );
 
 function sendJson(response: ServerResponse, status: number, body: unknown) {
@@ -254,6 +258,40 @@ export function createSearchServer(
   let evaluationBatches: ReturnType<typeof openEvaluationBatches> | undefined;
   const batches = () =>
     (evaluationBatches ??= openEvaluationBatches(outputDirectory));
+  const finalizations = new Map<
+    string,
+    ReturnType<typeof finalizeEvaluation>
+  >();
+
+  function finalizeBatch(id: string) {
+    const active = finalizations.get(id);
+    if (active) return active;
+    const store = batches();
+    let descriptions: Map<string, string | undefined> | undefined;
+    const task = finalizeEvaluation(
+      store,
+      runs,
+      id,
+      catalog,
+      embeddings,
+      (article) => {
+        if (!descriptions) {
+          const source = history.getRun(store.get(id).searchRunId);
+          descriptions = new Map(
+            source
+              ? filterSnapshotItems(
+                  source.artifacts?.json,
+                  source.run.sources,
+                ).map((item) => [filterArticleId(item), item.description])
+              : [],
+          );
+        }
+        return descriptions.get(filterArticleId(article));
+      },
+    ).finally(() => finalizations.delete(id));
+    finalizations.set(id, task);
+    return task;
+  }
 
   async function createEvaluation(request: IncomingMessage) {
     const {
@@ -291,13 +329,23 @@ export function createSearchServer(
           item.publicationDate >= start &&
           item.publicationDate <= end,
       )
-      .map(({ sourceId, articleKey, title, url, publicationDate }) => ({
-        sourceId,
-        articleKey,
-        title,
-        url,
-        publicationDate,
-      }));
+      .map(
+        ({
+          sourceId,
+          articleKey,
+          title,
+          url,
+          publicationDate,
+          description,
+        }) => ({
+          sourceId,
+          articleKey,
+          title,
+          url,
+          publicationDate,
+          description,
+        }),
+      );
     if (!candidates.length) {
       throw new RequestError(409, "指定日期和來源沒有保留的文章。");
     }
@@ -424,6 +472,10 @@ export function createSearchServer(
         return sendJson(response, 201, await createEvaluation(request));
       }
     }
+    const finalizeMatch = path?.match(evaluationFinalizePath);
+    if (request.method === "POST" && finalizeMatch) {
+      return sendJson(response, 200, await finalizeBatch(finalizeMatch[1]));
+    }
     const evaluationMatch = path?.match(evaluationBatchPath);
     if (evaluationMatch) {
       const [, id, articleId] = evaluationMatch;
@@ -432,6 +484,9 @@ export function createSearchServer(
       }
       if (request.method === "POST" && articleId) {
         const body = await readJsonBody(request);
+        if (finalizations.has(id)) {
+          throw new RequestError(409, "評估批次正在定版，請稍候。");
+        }
         return sendJson(response, 200, batches().annotate(id, articleId, body));
       }
     }
@@ -733,12 +788,15 @@ export function createSearchServer(
     });
   });
   server.once("close", () => {
-    evaluationBatches?.close();
     void Promise.allSettled([
       active?.completion,
       ...pendingBatches,
+      ...finalizations.values(),
       filter.close(),
-    ]).then(() => runs.close());
+    ]).then(() => {
+      evaluationBatches?.close();
+      runs.close();
+    });
   });
   return server;
 }

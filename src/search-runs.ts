@@ -311,6 +311,8 @@ export function openSearchRuns(
     getPublicationHits: store.getPublicationHits,
     getSearchEventResult: store.getSearchEventResult,
     saveSearchEventResult: store.saveSearchEventResult,
+    getNewsEmbedding: store.getNewsEmbedding,
+    saveNewsEmbedding: store.saveNewsEmbedding,
     clusterNewsBatch: embeddings && newsEventBatch(store, embeddings),
     close: store.close,
   };

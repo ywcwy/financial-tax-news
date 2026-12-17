@@ -188,6 +188,10 @@ function showBatch(initial, adjustment) {
   let batch = initial;
   const rows = new Map();
   let saving = false;
+  let finalizing = false;
+  const finalizeButton = byId("batch-finalize");
+  const finalizeStatus = byId("batch-finalized-status");
+  const finalizeError = byId("batch-finalize-error");
   byId("evaluation-title").textContent = batchName(batch);
   byId("back-to-search").href = runUrl(batch.searchRunId);
   byId("batch-window").textContent = batch.sources
@@ -200,6 +204,20 @@ function showBatch(initial, adjustment) {
     ).length;
     byId("batch-progress").textContent =
       "已處理 " + completed + " / " + batch.articles.length + " 篇";
+    const progress = batch.finalization;
+    const frozen = !!progress?.finalizedAt;
+    finalizeButton.hidden = frozen;
+    finalizeButton.disabled =
+      saving || finalizing || completed !== batch.articles.length;
+    finalizeStatus.textContent = finalizing
+      ? "正在準備向量…"
+      : frozen
+        ? "已定版 · " + progress.prepared + " 篇 · " + progress.model
+        : progress
+          ? "已取得 " + progress.prepared + " / " + progress.total + " 篇向量。"
+          : completed !== batch.articles.length
+            ? "完成所有文章的標註或排除後即可定版。"
+            : "定版會保存目前的標註和向量。";
     for (const article of batch.articles) {
       const row = rows.get(article.id);
       const annotation = article.annotation;
@@ -221,9 +239,30 @@ function showBatch(initial, adjustment) {
       row.event.value = selected || "";
       row.action.querySelector('[value="join-event"]').disabled =
         !batch.events.length;
-      row.submit.disabled = saving;
+      row.submit.disabled = saving || finalizing;
+      row.form.hidden = frozen;
     }
   }
+
+  finalizeButton.addEventListener("click", async () => {
+    if (saving || finalizing) return;
+    finalizing = true;
+    finalizeError.textContent = "";
+    update();
+    try {
+      batch = await request(batchPath(batch.id) + "/finalize", {});
+    } catch (error) {
+      finalizeError.textContent = error.message;
+      try {
+        batch = await request(batchPath(batch.id));
+      } catch {
+        // Keep the previous batch visible if refreshing its progress fails.
+      }
+    } finally {
+      finalizing = false;
+      update();
+    }
+  });
 
   for (const article of batch.articles) {
     const row = element("article", undefined, "evaluation-article");
@@ -290,7 +329,7 @@ function showBatch(initial, adjustment) {
     );
     form.addEventListener("submit", async (submitEvent) => {
       submitEvent.preventDefault();
-      if (saving) return;
+      if (saving || finalizing) return;
       saving = true;
       update();
       feedback.textContent = "";
@@ -309,7 +348,7 @@ function showBatch(initial, adjustment) {
         update();
       }
     });
-    rows.set(article.id, { action, event, result, submit });
+    rows.set(article.id, { action, event, form, result, submit });
     row.append(
       heading,
       element("p", article.publicationDate, "hint"),

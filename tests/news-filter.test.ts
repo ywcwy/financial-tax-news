@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { chromium } from "playwright";
+import { readFinalizedEvaluationBatch } from "../src/evaluation-batches.ts";
 import { geminiNewsClassifier } from "../src/gemini-news-filter.ts";
 import { createSearchServer } from "../src/http.ts";
 import { openSearchRuns } from "../src/search-runs.ts";
@@ -257,6 +258,132 @@ test(
         await reopened.getByText("已處理 1 / 2 篇").waitFor();
       } finally {
         await browser.close();
+      }
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+test(
+  "resumes interrupted batch finalization and reads the finished snapshot without the service database",
+  { timeout: 5000 },
+  async (t) => {
+    const titles = ["快取文章", "重試文章", "補算文章", "排除文章"];
+    const { runId, directory, serve } = await fixture(t, titles);
+    let keepAll = false;
+    let fail = true;
+    const requests: string[] = [];
+    const options: Parameters<typeof createSearchServer>[2] = {
+      async newsClassifier({ title }) {
+        return keepAll || title === titles[0]
+          ? { outcome: "keep", reason: "具體申報義務。" }
+          : { outcome: "exclude", reason: "找不到適用標籤。" };
+      },
+      embeddings: {
+        model: "evaluation-test-model",
+        async embed(text) {
+          const title = titles.find((title) =>
+            text.includes("Title: " + title),
+          )!;
+          requests.push(title);
+          return title === "重試文章" && fail ? [0, 0] : [3, 4];
+        },
+      },
+    };
+    let service = await serve(options);
+    async function post(path: string, body: unknown, status = 200) {
+      const response = await fetch(service.base + path, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, status);
+      return response.json();
+    }
+
+    try {
+      await service.request(runId, "start");
+      await service.until("complete");
+      await service.events("POST");
+      keepAll = true;
+      await service.request(runId, "rerun");
+      const filtered = await service.until("complete");
+      const batch = await post(
+        "/evaluation-batches",
+        {
+          searchRunId: runId,
+          filterRunId: filtered.run.id,
+          purpose: "adjustment",
+          start: window.start,
+          end: window.end,
+          sourceIds: ["media", "government"],
+        },
+        201,
+      );
+      const endpoint = "/evaluation-batches/" + batch.id;
+      await post(endpoint + "/finalize", {}, 409);
+      for (const article of batch.articles) {
+        await post(
+          endpoint + "/articles/" + article.id,
+          article.title === "排除文章"
+            ? { action: "exclude", reason: "原文無法取得" }
+            : { action: "create-event", name: article.title },
+        );
+      }
+
+      await post(endpoint + "/finalize", {}, 502);
+      assert.deepEqual(requests, ["快取文章", "補算文章", "重試文章"]);
+      const progress = await (await fetch(service.base + endpoint)).json();
+      assert.equal(progress.finalization.prepared, 2);
+      assert.equal(
+        readFinalizedEvaluationBatch(directory, batch.id),
+        undefined,
+      );
+
+      await service.close();
+      fail = false;
+      service = await serve(options);
+      const finished = await post(endpoint + "/finalize", {});
+      assert.equal(finished.finalization.prepared, 3);
+      assert.ok(finished.finalization.finalizedAt);
+      await post(endpoint + "/finalize", {});
+      await post(
+        endpoint + "/articles/" + batch.articles[0].id,
+        { action: "exclude", reason: "不可覆寫定版" },
+        409,
+      );
+      assert.deepEqual(requests, [
+        "快取文章",
+        "補算文章",
+        "重試文章",
+        "重試文章",
+      ]);
+
+      keepAll = false;
+      await service.request(runId, "rerun");
+      await service.until("complete");
+      const isolated = mkdtempSync(join(directory, "offline-"));
+      copyFileSync(
+        join(directory, "event-evaluation.sqlite"),
+        join(isolated, "event-evaluation.sqlite"),
+      );
+      const snapshot = readFinalizedEvaluationBatch(isolated, batch.id);
+      assert.ok(snapshot);
+      assert.equal(snapshot.model, "evaluation-test-model");
+      assert.equal(snapshot.filterRunId, filtered.run.id);
+      for (const article of snapshot.articles) {
+        if (article.title === "排除文章") {
+          assert.deepEqual(article.annotation, {
+            kind: "excluded",
+            reason: "原文無法取得",
+          });
+          assert.equal(article.embedding, undefined);
+        } else {
+          assert.deepEqual(article.embedding, {
+            input: `task: clustering | query: Title: ${article.title}\nLead: ${article.title}摘要`,
+            vector: [3, 4],
+          });
+        }
       }
     } finally {
       await service.close();

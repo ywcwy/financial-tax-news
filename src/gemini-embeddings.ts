@@ -1,7 +1,9 @@
 import type { NewsEmbeddings } from "./news-events.ts";
 
+export const geminiEmbeddingModel = "gemini-embedding-2";
+
 export function geminiNewsEmbeddings(apiKey: string): NewsEmbeddings {
-  const model = "gemini-embedding-2";
+  const model = geminiEmbeddingModel;
   return {
     model,
     inputTokenLimit: 8_192,

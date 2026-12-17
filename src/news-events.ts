@@ -40,7 +40,7 @@ type Article = Omit<NewsBatchArticle, "description"> & {
 };
 type EmbeddedArticle = { article: Article; vector: number[] };
 
-function normalizeVector(vector: unknown, dimensions?: number) {
+export function normalizeNewsVector(vector: unknown, dimensions?: number) {
   if (
     !Array.isArray(vector) ||
     !vector.length ||
@@ -54,6 +54,16 @@ function normalizeVector(vector: unknown, dimensions?: number) {
     throw new NewsEmbeddingError("Invalid news embedding magnitude.");
   }
   return { raw: vector, normalized: vector.map((value) => value / magnitude) };
+}
+
+export function newsEmbeddingInput(title: string, lead?: string) {
+  return lead
+    ? `task: clustering | query: Title: ${title}\nLead: ${lead}`
+    : `task: clustering | query: Title: ${title}`;
+}
+
+export function newsEmbeddingHash(input: string) {
+  return createHash("sha256").update(input).digest("hex");
 }
 
 function cosineDistance(a: number[], b: number[]) {
@@ -257,11 +267,8 @@ export function newsEventBatch(
         lead = (await readLead(url, title, signal))?.trim() || undefined;
         signal?.throwIfAborted();
       }
-      const content = lead
-        ? `Title: ${title}\nLead: ${lead}`
-        : `Title: ${title}`;
-      const input = `task: clustering | query: ${content}`;
-      const hash = createHash("sha256").update(input).digest("hex");
+      const input = newsEmbeddingInput(title, lead);
+      const hash = newsEmbeddingHash(input);
       const cached = store.getNewsEmbedding(embeddings.model, hash);
       let vector = cached;
       if (cached === undefined) {
@@ -313,7 +320,7 @@ export function newsEventBatch(
         embeddingUsage.cached++;
       }
       signal?.throwIfAborted();
-      const { raw, normalized } = normalizeVector(
+      const { raw, normalized } = normalizeNewsVector(
         vector,
         articles[0]?.vector.length,
       );

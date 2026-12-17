@@ -174,6 +174,8 @@ curl http://127.0.0.1:3000/news-events \
 
 從「評估批次」可重新開啟已保存的標註。候選清單和人工標註存於 `OUTPUT_DIR/event-evaluation.sqlite`（預設為 `./output/event-evaluation.sqlite`），原文透過連結查閱。執行離線瀏覽器測試需安裝 Playwright Chromium，並使用 `RUN_BROWSER_TESTS=1 node --test tests/news-filter.test.ts`。
 
+所有文章都已標註或排除後，按「定版評估批次」。服務優先重用同一模型與輸入的快取向量，只在缺少向量時使用 Gemini。若中途失敗，可以接續重試。定版後，這份 SQLite 資料庫即可離線讀取已保存的批次、標註、向量輸入和向量。
+
 ## 容器部署
 
 ```sh

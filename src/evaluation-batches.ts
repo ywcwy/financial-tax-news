@@ -35,6 +35,7 @@ type Candidate = FilterArticleKey & {
   title: string;
   url: string;
   publicationDate: string;
+  description?: string;
 };
 
 type EvaluationArticle = Candidate & { id: string; annotation?: Annotation };
@@ -42,9 +43,50 @@ type EventGroup = { id: string; name: string };
 type EvaluationBatch = BatchMetadata & {
   articles: EvaluationArticle[];
   events: EventGroup[];
+  finalization?: {
+    model: string;
+    prepared: number;
+    total: number;
+    finalizedAt?: string;
+  };
+};
+
+type ArticleEmbedding = { input: string; vector: number[] };
+type ArticleEmbeddings = Record<string, ArticleEmbedding>;
+export type FinalizedEvaluationBatch = Omit<
+  EvaluationBatch,
+  "finalization" | "articles"
+> & {
+  model: string;
+  finalizedAt: string;
+  articles: (EvaluationArticle & { embedding?: ArticleEmbedding })[];
 };
 
 const idPattern = new RegExp(`^${runIdPattern}$`);
+const databaseName = "event-evaluation.sqlite";
+
+function frozenBatch(db: DatabaseSync, id: string) {
+  const snapshot = db
+    .prepare("SELECT snapshot FROM evaluation_finalizations WHERE batch_id = ?")
+    .get(id)?.snapshot;
+  return typeof snapshot === "string"
+    ? (JSON.parse(snapshot) as FinalizedEvaluationBatch)
+    : undefined;
+}
+
+export function readFinalizedEvaluationBatch(
+  outputDirectory: string,
+  id: string,
+) {
+  const db = new DatabaseSync(join(outputDirectory, databaseName), {
+    readOnly: true,
+  });
+  try {
+    return frozenBatch(db, id);
+  } finally {
+    db.close();
+  }
+}
 
 export function evaluationRequest(json: unknown) {
   const {
@@ -110,20 +152,45 @@ function requiredText(value: unknown, maximum: number, message: string) {
 
 export function openEvaluationBatches(outputDirectory: string) {
   mkdirSync(outputDirectory, { recursive: true });
-  const db = new DatabaseSync(join(outputDirectory, "event-evaluation.sqlite"));
+  const db = new DatabaseSync(join(outputDirectory, databaseName));
   try {
     db.exec(`
       PRAGMA busy_timeout = 5000;
+      PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS evaluation_batches (
         id TEXT PRIMARY KEY,
         metadata TEXT NOT NULL CHECK (json_valid(metadata)),
         articles TEXT NOT NULL CHECK (json_valid(articles)),
         events TEXT NOT NULL CHECK (json_valid(events))
       );
+      CREATE TABLE IF NOT EXISTS evaluation_finalizations (
+        batch_id TEXT PRIMARY KEY REFERENCES evaluation_batches(id),
+        model TEXT NOT NULL,
+        vectors TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(vectors)),
+        snapshot TEXT CHECK (snapshot IS NULL OR json_valid(snapshot))
+      );
     `);
   } catch (error) {
     db.close();
     throw error;
+  }
+
+  function storedFinalization(id: string) {
+    const row = db
+      .prepare(
+        `
+        SELECT model, vectors, snapshot ->> '$.finalizedAt' AS finalized_at
+        FROM evaluation_finalizations WHERE batch_id = ?
+      `,
+      )
+      .get(id);
+    if (!row) return;
+    return {
+      model: String(row.model),
+      vectors: JSON.parse(String(row.vectors)) as ArticleEmbeddings,
+      finalizedAt:
+        typeof row.finalized_at === "string" ? row.finalized_at : undefined,
+    };
   }
 
   function get(id: string): EvaluationBatch {
@@ -133,11 +200,26 @@ export function openEvaluationBatches(outputDirectory: string) {
       )
       .get(id);
     if (!row) throw new EvaluationError(404, "找不到這個評估批次。");
-    return {
+    const batch: EvaluationBatch = {
       ...(JSON.parse(String(row.metadata)) as BatchMetadata),
       articles: JSON.parse(String(row.articles)) as EvaluationArticle[],
       events: JSON.parse(String(row.events)) as EventGroup[],
     };
+    const progress = storedFinalization(id);
+    if (progress) {
+      const included = batch.articles.filter(
+        ({ annotation }) => annotation?.kind === "event",
+      );
+      batch.finalization = {
+        model: progress.model,
+        total: included.length,
+        prepared: included.filter(({ id }) =>
+          Object.hasOwn(progress.vectors, id),
+        ).length,
+        finalizedAt: progress.finalizedAt,
+      };
+    }
+    return batch;
   }
 
   function transaction<T>(write: () => T) {
@@ -242,6 +324,12 @@ export function openEvaluationBatches(outputDirectory: string) {
     annotate(id: string, articleId: string, json: unknown) {
       return transaction(() => {
         const batch = get(id);
+        if (batch.finalization?.finalizedAt) {
+          throw new EvaluationError(
+            409,
+            "此評估批次已定版，請建立新批次調整標註。",
+          );
+        }
         const article = batch.articles.find(({ id }) => id === articleId);
         if (!article) throw new EvaluationError(404, "找不到這篇候選文章。");
         article.annotation = annotationFor(batch, json);
@@ -249,6 +337,82 @@ export function openEvaluationBatches(outputDirectory: string) {
           "UPDATE evaluation_batches SET articles = ?, events = ? WHERE id = ?",
         ).run(JSON.stringify(batch.articles), JSON.stringify(batch.events), id);
         return batch;
+      });
+    },
+    beginFinalization(id: string, preferredModel: string) {
+      return transaction(() => {
+        const batch = get(id);
+        if (batch.articles.some(({ annotation }) => !annotation)) {
+          throw new EvaluationError(409, "請先完成每篇文章的標註或排除。");
+        }
+        let progress = storedFinalization(id);
+        if (!progress) {
+          const related = db
+            .prepare(
+              `
+              SELECT finalization.model
+              FROM evaluation_finalizations AS finalization
+              JOIN evaluation_batches AS batch ON batch.id = finalization.batch_id
+              WHERE finalization.batch_id = ? OR batch.metadata ->> '$.adjustmentBatchId' = ?
+              ORDER BY batch.rowid LIMIT 1
+            `,
+            )
+            .get(batch.adjustmentBatchId ?? id, batch.adjustmentBatchId ?? id);
+          const model =
+            typeof related?.model === "string" ? related.model : preferredModel;
+          db.prepare(
+            "INSERT INTO evaluation_finalizations (batch_id, model) VALUES (?, ?)",
+          ).run(id, model);
+          progress = { model, vectors: {}, finalizedAt: undefined };
+        }
+        return { batch, ...progress };
+      });
+    },
+    saveVector(id: string, articleId: string, embedding: ArticleEmbedding) {
+      transaction(() => {
+        const progress = storedFinalization(id);
+        if (
+          !progress ||
+          progress.finalizedAt ||
+          Object.hasOwn(progress.vectors, articleId)
+        )
+          return;
+        progress.vectors[articleId] = embedding;
+        db.prepare(
+          "UPDATE evaluation_finalizations SET vectors = ? WHERE batch_id = ?",
+        ).run(JSON.stringify(progress.vectors), id);
+      });
+    },
+    finishFinalization(start: EvaluationBatch) {
+      return transaction(() => {
+        const { finalization, ...batch } = get(start.id);
+        if (finalization?.finalizedAt) return get(start.id);
+        const progress = storedFinalization(start.id);
+        if (
+          JSON.stringify(batch.articles) !== JSON.stringify(start.articles) ||
+          JSON.stringify(batch.events) !== JSON.stringify(start.events) ||
+          !progress ||
+          finalization?.prepared !== finalization?.total
+        ) {
+          throw new EvaluationError(
+            409,
+            "批次內容已變更，請重新載入後再定版。",
+          );
+        }
+        const snapshot: FinalizedEvaluationBatch = {
+          ...batch,
+          model: progress.model,
+          finalizedAt: new Date().toISOString(),
+          articles: batch.articles.map((article) =>
+            article.annotation?.kind === "event"
+              ? { ...article, embedding: progress.vectors[article.id] }
+              : article,
+          ),
+        };
+        db.prepare(
+          "UPDATE evaluation_finalizations SET snapshot = ? WHERE batch_id = ?",
+        ).run(JSON.stringify(snapshot), batch.id);
+        return get(batch.id);
       });
     },
   };
