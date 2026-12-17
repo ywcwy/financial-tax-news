@@ -5,13 +5,6 @@ type Score = BatchReport["hierarchical"]["metrics"]["mergePrecision"];
 type Pair = BatchReport["hierarchical"]["falseMerges"][number];
 type Article = Pair[number];
 
-const statuses: Record<BatchReport["status"], string> = {
-  "meets-target": "達到 95%",
-  "below-target": "低於 95%",
-  "no-predicted-merges": "無預測合併配對，無法計算合併正確率",
-  "insufficient-evidence": "證據不足，沒有人工同事件配對",
-};
-
 function text(value: string) {
   return value.replace(/\s+/g, " ").replace(/[\\`*_{}\[\]()<>|!]/g, "\\$&");
 }
@@ -58,7 +51,13 @@ function groupList(title: string, groups: Article[][]) {
   ];
 }
 
-function batchSection(title: string, batch: BatchReport) {
+function batchSection(title: string, batch: BatchReport, target: number) {
+  const statuses: Record<BatchReport["status"], string> = {
+    "meets-target": `達到 ${target}%`,
+    "below-target": `低於 ${target}%`,
+    "no-predicted-merges": "無預測合併配對，無法計算合併正確率",
+    "insufficient-evidence": "證據不足，沒有人工同事件配對",
+  };
   const { hierarchical, kMeans, differences } = batch;
   const metrics = [
     ["合併正確率", "mergePrecision"],
@@ -112,7 +111,7 @@ export function evaluationMarkdown(report: EvaluationReport) {
     `- 候選門檻數：${threshold.candidateCount}`,
     `- ${explanation}`,
     "",
-    ...batchSection("門檻調整批次", report.adjustment),
-    ...batchSection("獨立驗證批次", report.validation),
+    ...batchSection("門檻調整批次", report.adjustment, threshold.targetPercent),
+    ...batchSection("獨立驗證批次", report.validation, threshold.targetPercent),
   ].join("\n");
 }

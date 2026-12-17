@@ -87,24 +87,27 @@ function ambiguousClusters(
   threshold: number,
 ) {
   const ambiguous: number[] = [];
+  let nextThreshold = Infinity;
   for (const cluster of active) {
-    const nearest = [...active].filter(
-      (other) =>
-        other !== cluster &&
-        linkage[cluster][other] <= threshold &&
-        Math.abs(linkage[cluster][other] - minimum) <= 1e-12,
-    );
-    if (
-      nearest.some((left, index) =>
-        nearest
-          .slice(index + 1)
-          .some((right) => linkage[left][right] > threshold),
-      )
-    ) {
-      ambiguous.push(cluster);
+    const nearest: number[] = [];
+    for (const other of active) {
+      const distance = linkage[cluster][other];
+      if (other === cluster || Math.abs(distance - minimum) > 1e-12) continue;
+      if (distance <= threshold) nearest.push(other);
+      else nextThreshold = Math.min(nextThreshold, distance);
     }
+    let incompatible = false;
+    for (const [i, left] of nearest.entries()) {
+      for (let j = i + 1; j < nearest.length; j++) {
+        const distance = linkage[left][nearest[j]];
+        if (distance <= threshold) continue;
+        incompatible = true;
+        nextThreshold = Math.min(nextThreshold, distance);
+      }
+    }
+    if (incompatible) ambiguous.push(cluster);
   }
-  return ambiguous;
+  return { ambiguous, nextThreshold };
 }
 
 export async function eventDistances(
@@ -129,6 +132,7 @@ export async function clusterEventMembers(
   const linkage = distances.map((row) => [...row]);
   const clusters = distances.map((_, index) => [index]);
   const active = new Set(clusters.keys());
+  let nextThreshold = Infinity;
 
   while (active.size > 1) {
     await setImmediate(undefined, { signal });
@@ -143,9 +147,14 @@ export async function clusterEventMembers(
         }
       }
     }
-    if (!closest || minimum > threshold) break;
+    if (!closest || minimum > threshold) {
+      nextThreshold = Math.min(nextThreshold, minimum);
+      break;
+    }
     // Equally close but incompatible candidates do not establish a main event.
-    const ambiguous = ambiguousClusters(active, linkage, minimum, threshold);
+    const ties = ambiguousClusters(active, linkage, minimum, threshold);
+    const { ambiguous } = ties;
+    nextThreshold = Math.min(nextThreshold, ties.nextThreshold);
     if (ambiguous.length) {
       for (const cluster of ambiguous) active.delete(cluster);
       continue;
@@ -162,7 +171,11 @@ export async function clusterEventMembers(
     }
   }
 
-  return clusters.filter((members) => members.length > 0);
+  // A higher threshold below nextThreshold takes exactly the same decisions.
+  return {
+    groups: clusters.filter((members) => members.length > 0),
+    nextThreshold,
+  };
 }
 
 async function eventGroups(
@@ -174,7 +187,11 @@ async function eventGroups(
     articles.map(({ vector }) => vector),
     signal,
   );
-  const clusters = await clusterEventMembers(distances, threshold, signal);
+  const { groups: clusters } = await clusterEventMembers(
+    distances,
+    threshold,
+    signal,
+  );
   return clusters.map((members) => {
     members.sort((a, b) => a - b);
     const scores = members.map((a) =>

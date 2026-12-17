@@ -7,6 +7,7 @@ export type Sample = [
   event: string | null,
   vector?: number[],
   url?: string,
+  legacyExclusionReason?: string,
 ];
 
 export function seedEvaluation(
@@ -42,13 +43,15 @@ export function seedEvaluation(
           };
         }),
       );
-      for (const [index, [title, event]] of samples.entries()) {
+      for (const [index, [, event, , , legacyReason]] of samples.entries()) {
         const group = store
           .get(draft.id)
           .events.find(({ name }) => name === event);
         const action =
           event === null
-            ? { action: "exclude", reason: "原文無法取得" }
+            ? legacyReason
+              ? { action: "exclude", reason: legacyReason }
+              : { action: "original-unavailable" }
             : group
               ? { action: "join-event", eventId: group.id }
               : { action: "create-event", name: event };

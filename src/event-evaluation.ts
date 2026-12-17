@@ -25,11 +25,8 @@ function prepare(batch: Batch, expectedDimensions?: number) {
   const humanGroups = new Map<string, number>();
   let originalUnavailable = 0;
   let dimensions = expectedDimensions;
-  const sorted = [...batch.articles].sort((left, right) => {
-    const a = filterArticleId(left);
-    const b = filterArticleId(right);
-    return a < b ? -1 : a > b ? 1 : 0;
-  });
+  const events = new Set(batch.events.map(({ id }) => id));
+  // Complete linkage breaks ties in the search snapshot's saved article order.
   for (const {
     id,
     title,
@@ -38,14 +35,14 @@ function prepare(batch: Batch, expectedDimensions?: number) {
     articleKey,
     annotation,
     embedding,
-  } of sorted) {
+  } of batch.articles) {
     if (!annotation) throw new Error(`批次 ${batch.id} 有尚未處理的文章。`);
     if (annotation.kind === "excluded") {
       // Older batches stored the reason as free text.
       if (
         annotation.originalUnavailable ||
         (!annotation.eventId &&
-          /無法(?:查閱|讀取|取得|開啟)原文|原文(?:連結)?(?:失效|無法(?:查閱|讀取|取得|開啟))/.test(
+          /(?:無法(?:查閱|讀取|取得|開啟)|找不到)(?:新聞)?原(?:文|始報導)|原文(?:連結)?(?:失效|無法(?:查閱|讀取|取得|開啟))|已下架|(?:連結|網頁).{0,8}\b(?:404|410)\b/.test(
             annotation.reason,
           ))
       ) {
@@ -53,7 +50,7 @@ function prepare(batch: Batch, expectedDimensions?: number) {
       }
       continue;
     }
-    if (!batch.events.some(({ id }) => id === annotation.eventId)) {
+    if (!events.has(annotation.eventId)) {
       throw new Error(`批次 ${batch.id} 有文章指向不存在的事件群。`);
     }
     const { normalized } = normalizeNewsVector(embedding?.vector, dimensions);
@@ -160,23 +157,12 @@ function memberships(groups: Groups, size: number) {
   return membership;
 }
 
-function summarize(data: Prepared, groups: Groups) {
-  const { correct, predicted, humanPairs, preserved, singletons } = measure(
-    groups,
-    data,
-  );
-  const membership = memberships(groups, data.articles.length);
-  const falseMerges: Pair[] = [];
-  const falseSplits: Pair[] = [];
-  for (const [i, left] of data.articles.entries()) {
-    for (let j = i + 1; j < data.articles.length; j++) {
-      const right = data.articles[j];
-      const together = membership[i] === membership[j];
-      const sameEvent = left.eventId === right.eventId;
-      if (together && !sameEvent) falseMerges.push([left, right]);
-      if (!together && sameEvent) falseSplits.push([left, right]);
-    }
-  }
+function summarize(
+  data: Prepared,
+  groups: Groups,
+  score = measure(groups, data),
+) {
+  const { correct, predicted, humanPairs, preserved, singletons } = score;
   return {
     metrics: {
       mergePrecision: ratio(correct, predicted),
@@ -186,8 +172,8 @@ function summarize(data: Prepared, groups: Groups) {
     groups: groups.map((indices) =>
       [...indices].sort((a, b) => a - b).map((i) => data.articles[i]),
     ),
-    falseMerges,
-    falseSplits,
+    falseMerges: [] as Pair[],
+    falseSplits: [] as Pair[],
   };
 }
 
@@ -196,10 +182,19 @@ async function compare(
   distances: number[][],
   threshold: number,
 ) {
-  const groups = await clusterEventMembers(distances, threshold);
-  const kMeans = kMeansGroups(data.vectors, groups.length);
+  const { groups } = await clusterEventMembers(distances, threshold);
+  const order = data.articles
+    .map((article, index) => ({ key: filterArticleId(article), index }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const kMeans = kMeansGroups(
+    order.map(({ index }) => data.vectors[index]),
+    groups.length,
+  ).map((group) => group.map((index) => order[index].index));
   const hierarchicalMembership = memberships(groups, data.articles.length);
   const kMeansMembership = memberships(kMeans, data.articles.length);
+  const score = measure(groups, data);
+  const hierarchicalSummary = summarize(data, groups, score);
+  const kMeansSummary = summarize(data, kMeans);
   const hierarchicalOnly: Pair[] = [];
   const kMeansOnly: Pair[] = [];
   for (const [i, left] of data.articles.entries()) {
@@ -207,15 +202,25 @@ async function compare(
       const hierarchical =
         hierarchicalMembership[i] === hierarchicalMembership[j];
       const kMeansTogether = kMeansMembership[i] === kMeansMembership[j];
+      const pair: Pair = [left, data.articles[j]];
+      const sameEvent = left.eventId === data.articles[j].eventId;
+      if (hierarchical !== sameEvent) {
+        (hierarchical
+          ? hierarchicalSummary.falseMerges
+          : hierarchicalSummary.falseSplits
+        ).push(pair);
+      }
+      if (kMeansTogether !== sameEvent) {
+        (kMeansTogether
+          ? kMeansSummary.falseMerges
+          : kMeansSummary.falseSplits
+        ).push(pair);
+      }
       if (hierarchical !== kMeansTogether) {
-        (hierarchical ? hierarchicalOnly : kMeansOnly).push([
-          left,
-          data.articles[j],
-        ]);
+        (hierarchical ? hierarchicalOnly : kMeansOnly).push(pair);
       }
     }
   }
-  const score = measure(groups, data);
   const status =
     score.humanPairs === 0
       ? "insufficient-evidence"
@@ -231,8 +236,8 @@ async function compare(
     excluded: data.batch.articles.length - data.articles.length,
     originalUnavailable: data.originalUnavailable,
     status,
-    hierarchical: summarize(data, groups),
-    kMeans: summarize(data, kMeans),
+    hierarchical: hierarchicalSummary,
+    kMeans: kMeansSummary,
     differences: { hierarchicalOnly, kMeansOnly },
   };
 }
@@ -268,11 +273,12 @@ export async function evaluateBatches(adjustment: Batch, validation: Batch) {
   let selected: number | null = null;
   let bestCorrect = 0;
   if (humanPairs) {
+    let nextThreshold = 0;
     for (const candidate of candidates) {
-      const score = measure(
-        await clusterEventMembers(tuningDistances, candidate),
-        tuning,
-      );
+      if (candidate < nextThreshold) continue;
+      const partition = await clusterEventMembers(tuningDistances, candidate);
+      nextThreshold = partition.nextThreshold;
+      const score = measure(partition.groups, tuning);
       if (hasTarget(score) && score.correct > bestCorrect) {
         selected = candidate;
         bestCorrect = score.correct;

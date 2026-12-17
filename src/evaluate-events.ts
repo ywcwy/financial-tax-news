@@ -1,4 +1,11 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { readFinalizedEvaluationBatch } from "./evaluation-batches.ts";
@@ -40,13 +47,27 @@ async function main() {
     values.output ??
       join(directory, "evaluations", `${adjustmentId}-${validationId}`),
   );
-  const json = join(destination, "event-evaluation.json");
-  const markdown = join(destination, "event-evaluation.md");
+  const outputs = [
+    ["event-evaluation.md", evaluationMarkdown(report)],
+    ["event-evaluation.json", JSON.stringify(report, null, 2) + "\n"],
+  ];
   mkdirSync(destination, { recursive: true });
-  writeFileSync(json, JSON.stringify(report, null, 2) + "\n");
-  writeFileSync(markdown, evaluationMarkdown(report));
-  console.log(markdown);
-  console.log(json);
+  const staging = mkdtempSync(join(destination, ".event-evaluation-"));
+  try {
+    for (const [name, content] of outputs) {
+      const path = join(destination, name);
+      const target = lstatSync(path, { throwIfNoEntry: false });
+      if (target && !target.isFile() && !target.isSymbolicLink()) {
+        throw new Error(`報表路徑不是可覆寫的檔案（${path}）。`);
+      }
+      writeFileSync(join(staging, name), content, { flag: "wx" });
+    }
+    for (const [name] of outputs)
+      renameSync(join(staging, name), join(destination, name));
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+  for (const [name] of outputs) console.log(join(destination, name));
 }
 
 try {
