@@ -704,7 +704,8 @@ input[type="checkbox"] {
   cursor: pointer;
 }
 
-#filter-override {
+#filter-override,
+#exclusion-rule-dialog {
   width: min(34rem, calc(100% - 2rem));
   max-height: calc(100% - 2rem);
   padding: 1.25rem;
@@ -713,21 +714,38 @@ input[type="checkbox"] {
   color: inherit;
 }
 
-#filter-override::backdrop {
+#filter-override::backdrop,
+#exclusion-rule-dialog::backdrop {
   background: rgb(22 37 28 / 45%);
 }
 
-#filter-override-form {
+#filter-override-form,
+#exclusion-rule-form,
+#exclusion-rule-fields,
+.exclusion-tag-draft {
   display: grid;
   gap: 0.85rem;
 }
 
-#filter-override-form textarea {
+#filter-override-form textarea,
+#exclusion-rule-form textarea {
   resize: vertical;
 }
 
 #filter-override-tags {
   margin: 0;
+}
+
+#exclusion-tag-suggestion-status:empty {
+  display: none;
+}
+
+.exclusion-tag-draft {
+  margin-block: 0.6rem;
+}
+
+.exclusion-tag-draft p {
+  margin-block: 0.25rem;
 }
 
 #filter-override-tag-options {
@@ -743,11 +761,13 @@ input[type="checkbox"] {
   gap: 0.45rem;
 }
 
-#filter-override-error {
+#filter-override-error,
+#exclusion-rule-error {
   color: #a12d20;
 }
 
-#filter-override-error:empty {
+#filter-override-error:empty,
+#exclusion-rule-error:empty {
   display: none;
 }
 

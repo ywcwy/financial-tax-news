@@ -1,3 +1,10 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { abortable } from "./abortable.ts";
+import {
+  defaultGeminiCooldownMs,
+  GeminiHttpError,
+  type GeminiSchedule,
+} from "./gemini-requests.ts";
 import {
   emptyModelUsage,
   recordModelRequest,
@@ -18,6 +25,7 @@ import {
   type newsFilterStore,
 } from "./news-filter-store.ts";
 import { articleBody } from "./tools/article-description.ts";
+import { exclusionTagSuggestion } from "./exclusion-tag-suggestion.ts";
 
 type Article = FilterArticleKey & {
   title: string;
@@ -31,7 +39,21 @@ export type NewsClassifier = ((
   rules: NewsFilterRules,
   signal: AbortSignal,
   onUsage: (metadata: unknown) => void,
-) => Promise<unknown>) & { model?: string; inputTokenLimit?: number };
+) => Promise<unknown>) & {
+  model?: string;
+  inputTokenLimit?: number;
+  schedule?: GeminiSchedule;
+  suggestExclusionTag?: (
+    input: {
+      title: string;
+      summary?: string;
+      aiReason: string;
+      manualReason?: string;
+    },
+    rules: NewsFilterRules,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
+};
 
 export type FilterArticleReader = (
   url: string,
@@ -59,20 +81,6 @@ function assessment(value: unknown): value is Assessment {
     (tags === undefined ||
       (Array.isArray(tags) && tags.every((tag) => typeof tag === "string")))
   );
-}
-
-async function abortable<T>(operation: () => Promise<T>, signal: AbortSignal) {
-  signal.throwIfAborted();
-  let onAbort!: () => void;
-  const cancelled = new Promise<never>((_, reject) => {
-    onAbort = () => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-  try {
-    return await Promise.race([operation(), cancelled]);
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-  }
 }
 
 class ClassificationFailure extends Error {}
@@ -114,19 +122,21 @@ export function newsFilter(
     let previousRequest: number | undefined;
     for (const attempt of [1, 2]) {
       signal.throwIfAborted();
-      const timeout = AbortSignal.timeout(timeoutMs);
-      const requestSignal = AbortSignal.any([signal, timeout]);
-      recordModelRequest(
-        usage,
-        classify?.model,
-        attempt === 2,
-        classify?.inputTokenLimit,
-      );
-      store.saveUsage(run.id, usage);
+      let timeout: AbortSignal | undefined;
       let reply: unknown;
       let problem: ClassificationProblem = { kind: "invalid_response" };
-      try {
-        reply = await abortable(
+      let retryAfterMs: number | undefined;
+      const request = () => {
+        timeout = AbortSignal.timeout(timeoutMs);
+        const requestSignal = AbortSignal.any([signal, timeout]);
+        recordModelRequest(
+          usage,
+          classify?.model,
+          attempt === 2,
+          classify?.inputTokenLimit,
+        );
+        store.saveUsage(run.id, usage);
+        return abortable(
           () =>
             classify!(
               { title, summary, ...(body && { body }) },
@@ -140,14 +150,23 @@ export function newsFilter(
             ),
           requestSignal,
         );
-        requestSignal.throwIfAborted();
+      };
+      try {
+        reply = await (classify?.schedule
+          ? classify.schedule(signal, request)
+          : request());
+        signal.throwIfAborted();
+        timeout?.throwIfAborted();
       } catch (error) {
         signal.throwIfAborted();
         reply = undefined;
-        if (timeout.aborted) problem = { kind: "timeout" };
-        else if (error instanceof NewsClassifierRequestError)
+        if (timeout?.aborted) problem = { kind: "timeout" };
+        else if (error instanceof GeminiHttpError) {
+          problem = { kind: "http", httpStatus: error.status };
+          retryAfterMs = error.retryAfterMs;
+        } else if (error instanceof NewsClassifierRequestError) {
           problem = error.problem;
-        else problem = { kind: "provider" };
+        } else problem = { kind: "provider" };
       }
 
       if (assessment(reply)) {
@@ -172,6 +191,18 @@ export function newsFilter(
         );
       }
       previousRequest = usage.requests;
+      if (problem.kind === "http" && problem.httpStatus === 429) {
+        const waitMs = retryAfterMs ?? defaultGeminiCooldownMs;
+        if (waitMs > 60_000) {
+          throw new ClassificationFailure(
+            classificationProblemLabel(problem) +
+              "。請在 " +
+              Math.ceil(waitMs / 1000) +
+              " 秒後繼續篩選。",
+          );
+        }
+        if (!classify?.schedule) await delay(waitMs, undefined, { signal });
+      }
     }
     throw new Error("Unexpected classification attempt count.");
   }
@@ -251,9 +282,37 @@ export function newsFilter(
   }
 
   return {
+    async suggestExclusionTag(
+      input: Parameters<NonNullable<NewsClassifier["suggestExclusionTag"]>>[0],
+      currentRules: NewsFilterRules,
+      signal: AbortSignal,
+    ) {
+      const suggest = classify?.suggestExclusionTag;
+      if (!suggest) throw new NewsClassifierRequestError({ kind: "provider" });
+      const request = () => {
+        const timeout = AbortSignal.timeout(timeoutMs);
+        const requestSignal = AbortSignal.any([signal, timeout]);
+        return abortable(
+          () => suggest(input, currentRules, requestSignal),
+          requestSignal,
+        ).catch((error: unknown) => {
+          if (timeout.aborted && !signal.aborted)
+            throw new NewsClassifierRequestError({ kind: "timeout" });
+          throw error;
+        });
+      };
+      const reply = await (classify.schedule
+        ? classify.schedule(signal, request)
+        : request());
+      const suggestion = exclusionTagSuggestion(reply, currentRules);
+      if (!suggestion)
+        throw new NewsClassifierRequestError({ kind: "invalid_response" });
+      return suggestion;
+    },
     view(id: string) {
       const latest = store.latest(id);
       const decisions = store.decisions(id);
+      const settings = store.ruleSettings(rules);
       const run = latest && {
         id: latest.id,
         status: latest.status,
@@ -269,7 +328,9 @@ export function newsFilter(
         run: run ?? null,
         decisions,
         previousOverrides: store.previousOverrides(id),
-        exclusionTags: rules.tags,
+        exclusionTags: settings.rules.tags,
+        exclusionTagsRevision: settings.revision,
+        exclusionRuleEdits: settings.edits,
         errors: latest ? store.errors(latest.id) : [],
       };
     },

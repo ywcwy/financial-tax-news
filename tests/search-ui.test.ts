@@ -37,38 +37,53 @@ async function openSearchForm(draft: string | null) {
     elements.set(id, element);
     return element;
   }
-  runInNewContext(script, {
-    document: { getElementById, createElement: () => new Element() },
-    fetch: (path: string) =>
-      path === "/search-options"
-        ? Promise.resolve({
-            ok: true,
-            json: () => ({
-              sources: [],
-              timeZone: "Asia/Taipei",
-              topics: [
-                {
-                  id: "property",
-                  name: "財產",
-                  keywords: ["遺產稅", "財產移轉"],
-                },
-                {
-                  id: "gifts",
-                  name: "贈與",
-                  keywords: ["財產移轉", "贈與稅"],
-                },
-              ],
-            }),
-          })
-        : new Promise(() => {}),
-    location: { search: "" },
-    sessionStorage: {
-      getItem: () => draft,
-      setItem: (_key: string, value: string) => (draft = value),
+  const appendFilterDecision = runInNewContext(
+    script + "\nappendFilterDecision;",
+    {
+      document: { getElementById, createElement: () => new Element() },
+      fetch: (path: string) =>
+        path === "/search-options"
+          ? Promise.resolve({
+              ok: true,
+              json: () => ({
+                sources: [],
+                timeZone: "Asia/Taipei",
+                topics: [
+                  {
+                    id: "property",
+                    name: "財產",
+                    keywords: ["遺產稅", "財產移轉"],
+                  },
+                  {
+                    id: "gifts",
+                    name: "贈與",
+                    keywords: ["財產移轉", "贈與稅"],
+                  },
+                ],
+              }),
+            })
+          : new Promise(() => {}),
+      location: { search: "" },
+      sessionStorage: {
+        getItem: () => draft,
+        setItem: (_key: string, value: string) => (draft = value),
+      },
+      URLSearchParams,
+      window: new EventTarget(),
     },
-    URLSearchParams,
-    window: new EventTarget(),
-  });
+  ) as (
+    row: Element,
+    article: { articleKey: string; sourceId: string },
+    decision:
+      | {
+          outcome: string;
+          reason: string;
+          tags: string[];
+          evidence: string[];
+          ruleVersion: string;
+        }
+      | undefined,
+  ) => void;
   await setImmediate();
   function choices(element: Element): Element[] {
     return element.type === "checkbox"
@@ -84,6 +99,23 @@ async function openSearchForm(draft: string | null) {
     },
     element: getElementById,
     savedDraft: () => draft,
+    renderDecision: (outcome?: string) => {
+      const row = new Element();
+      appendFilterDecision(
+        row,
+        { articleKey: "article", sourceId: "source" },
+        outcome
+          ? {
+              outcome,
+              reason: "AI 理由",
+              tags: [],
+              evidence: ["title"],
+              ruleVersion: "1",
+            }
+          : undefined,
+      );
+      return row;
+    },
   };
 }
 
@@ -94,6 +126,20 @@ function checked({ choices }: Awaited<ReturnType<typeof openSearchForm>>) {
     ),
   ];
 }
+
+test("offers manual override for all AI outcomes and waits for a decision", async () => {
+  const form = await openSearchForm(null);
+  function containsOverride(element: Element): boolean {
+    return (
+      (element.type === "button" && element.textContent === "人工改判") ||
+      element.children.some(containsOverride)
+    );
+  }
+  for (const outcome of ["keep", "exclude", "pending"]) {
+    assert.ok(containsOverride(form.renderDecision(outcome)), outcome);
+  }
+  assert.equal(containsOverride(form.renderDecision()), false);
+});
 
 test("defaults to all media keywords and restores explicit selections", async () => {
   const first = await openSearchForm(null);

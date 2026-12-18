@@ -6,6 +6,7 @@ import {
   type ClassificationProblem,
 } from "./news-filter-errors.ts";
 import type { NewsFilterRules } from "./news-filter-rules.ts";
+import type { NewExclusionTag } from "./exclusion-tag-suggestion.ts";
 
 export type FilterArticleKey = { sourceId: string; articleKey: string };
 
@@ -27,7 +28,10 @@ export type ManualFilterDecision = FilterArticleKey & {
   outcome: "keep" | "exclude";
   reason: string;
   tags: string[];
+  newTag?: NewExclusionTag;
 };
+
+export type ExclusionRuleEdit = NewExclusionTag & { enabled: boolean };
 
 type FilterAttemptError = FilterArticleKey & {
   title: string;
@@ -111,12 +115,34 @@ export function newsFilterStore(
       outcome TEXT NOT NULL CHECK (outcome IN ('keep', 'exclude')),
       reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
       tags TEXT NOT NULL CHECK (json_valid(tags) AND json_type(tags) = 'array'),
+      new_tag TEXT CHECK (new_tag IS NULL OR json_type(new_tag) = 'object'),
       decided_at TEXT NOT NULL,
       ai_decision TEXT NOT NULL CHECK (json_valid(ai_decision)),
       PRIMARY KEY (search_run_id, source_id, article_key, filter_run_id),
       FOREIGN KEY (search_run_id, filter_run_id) REFERENCES news_filter_runs(search_run_id, id),
       CHECK ((outcome = 'exclude') = (json_array_length(tags) > 0))
     );
+    CREATE TABLE IF NOT EXISTS news_filter_rule_edits (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      revision INTEGER NOT NULL,
+      edits TEXT NOT NULL CHECK (json_type(edits) = 'array')
+    );
+    CREATE TABLE IF NOT EXISTS news_filter_override_history (
+      id INTEGER PRIMARY KEY,
+      search_run_id TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      article_key TEXT NOT NULL,
+      filter_run_id TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('keep', 'exclude')),
+      reason TEXT NOT NULL,
+      tags TEXT NOT NULL CHECK (json_type(tags) = 'array'),
+      new_tag TEXT CHECK (new_tag IS NULL OR json_type(new_tag) = 'object'),
+      decided_at TEXT NOT NULL,
+      ai_decision TEXT NOT NULL CHECK (json_type(ai_decision) = 'object'),
+      FOREIGN KEY (search_run_id, filter_run_id) REFERENCES news_filter_runs(search_run_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS news_filter_override_history_by_search
+      ON news_filter_override_history (search_run_id, decided_at);
   `);
 
   transaction(() => {
@@ -126,6 +152,28 @@ export function newsFilterStore(
         "ALTER TABLE news_filter_runs ADD COLUMN model_usage TEXT CHECK (model_usage IS NULL OR json_valid(model_usage))",
       );
     }
+    const overrideColumns = db
+      .prepare("PRAGMA table_info(news_filter_overrides)")
+      .all();
+    if (!overrideColumns.some(({ name }) => name === "new_tag")) {
+      db.exec(
+        "ALTER TABLE news_filter_overrides ADD COLUMN new_tag TEXT CHECK (new_tag IS NULL OR json_type(new_tag) = 'object')",
+      );
+    }
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS archive_news_filter_override
+      AFTER UPDATE ON news_filter_overrides
+      BEGIN
+        INSERT INTO news_filter_override_history (
+          search_run_id, source_id, article_key, filter_run_id, outcome,
+          reason, tags, new_tag, decided_at, ai_decision
+        )
+        VALUES (
+          OLD.search_run_id, OLD.source_id, OLD.article_key, OLD.filter_run_id,
+          OLD.outcome, OLD.reason, OLD.tags, OLD.new_tag, OLD.decided_at, OLD.ai_decision
+        );
+      END;
+    `);
   });
 
   function latest(searchRunId: string): FilterRun | undefined {
@@ -155,7 +203,8 @@ export function newsFilterStore(
         `
       SELECT decision.*, run.rules ->> '$.version' AS rule_version,
         manual.outcome AS manual_outcome, manual.reason AS manual_reason,
-        manual.tags AS manual_tags, manual.decided_at AS manual_decided_at
+        manual.tags AS manual_tags, manual.new_tag AS manual_new_tag,
+        manual.decided_at AS manual_decided_at
       FROM news_filter_decisions AS decision
       JOIN news_filter_runs AS run ON run.id = decision.filter_run_id
       LEFT JOIN news_filter_overrides AS manual
@@ -196,6 +245,9 @@ export function newsFilterStore(
                 outcome: row.manual_outcome as ManualFilterDecision["outcome"],
                 reason: String(row.manual_reason),
                 tags: JSON.parse(String(row.manual_tags)) as string[],
+                ...(typeof row.manual_new_tag === "string" && {
+                  newTag: JSON.parse(row.manual_new_tag) as NewExclusionTag,
+                }),
                 decidedAt: String(row.manual_decided_at),
               },
         effectiveOutcome: (row.manual_outcome ??
@@ -216,9 +268,68 @@ export function newsFilterStore(
     ).run(status, stopReason, id);
   }
 
+  function ruleSettings(base: NewsFilterRules) {
+    const row = db
+      .prepare("SELECT revision, edits FROM news_filter_rule_edits")
+      .get();
+    const revision = Number(row?.revision ?? 0);
+    const edits = row
+      ? (JSON.parse(String(row.edits)) as ExclusionRuleEdit[])
+      : [];
+    const tags = new Map(Object.entries(base.tags));
+    for (const edit of edits) {
+      if (edit.enabled) tags.set(edit.name, edit.description);
+      else tags.delete(edit.name);
+    }
+    return {
+      revision,
+      edits: edits.map((edit) => ({
+        ...edit,
+        custom: !Object.hasOwn(base.tags, edit.name),
+      })),
+      rules: {
+        ...base,
+        version: revision ? base.version + "." + revision : base.version,
+        tags: Object.fromEntries(tags),
+      },
+    };
+  }
+
+  function saveRuleEdit(
+    base: NewsFilterRules,
+    edit: ExclusionRuleEdit,
+    revision: number,
+  ) {
+    const current = ruleSettings(base);
+    if (current.revision !== revision) return false;
+    const edits = current.edits
+      .filter(({ name }) => name !== edit.name)
+      .map(({ name, description, enabled }) => ({
+        name,
+        description,
+        enabled,
+      }));
+    edits.push(edit);
+    db.prepare(
+      `
+      INSERT INTO news_filter_rule_edits (id, revision, edits) VALUES (1, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET revision = excluded.revision, edits = excluded.edits
+    `,
+    ).run(revision + 1, JSON.stringify(edits));
+    return true;
+  }
+
   return {
     latest,
     decisions,
+    ruleSettings,
+    updateRule(
+      base: NewsFilterRules,
+      edit: ExclusionRuleEdit,
+      revision: number,
+    ) {
+      return transaction(() => saveRuleEdit(base, edit, revision));
+    },
     completedKeeps(searchRunId: string, expectedFilterRunId: string) {
       return transaction(() => {
         const run = latest(searchRunId);
@@ -238,28 +349,41 @@ export function newsFilterStore(
       return db
         .prepare(
           `
-        SELECT manual.source_id, manual.article_key, manual.outcome,
-          manual.reason, manual.tags, manual.decided_at, manual.ai_decision
-        FROM news_filter_overrides AS manual
-        JOIN news_filter_decisions AS decision
-          ON decision.search_run_id = manual.search_run_id
-          AND decision.source_id = manual.source_id
-          AND decision.article_key = manual.article_key
-        WHERE manual.search_run_id = ? AND manual.filter_run_id <> decision.filter_run_id
-        ORDER BY manual.decided_at DESC, manual.rowid DESC
+        WITH previous AS (
+          SELECT manual.source_id, manual.article_key, manual.outcome,
+            manual.reason, manual.tags, manual.new_tag, manual.decided_at, manual.ai_decision,
+            NULL AS history_id
+          FROM news_filter_overrides AS manual
+          JOIN news_filter_decisions AS decision
+            ON decision.search_run_id = manual.search_run_id
+            AND decision.source_id = manual.source_id
+            AND decision.article_key = manual.article_key
+          WHERE manual.search_run_id = ? AND manual.filter_run_id <> decision.filter_run_id
+          UNION ALL
+          SELECT source_id, article_key, outcome, reason, tags, new_tag, decided_at, ai_decision,
+            id AS history_id
+          FROM news_filter_override_history
+          WHERE search_run_id = ?
+        )
+        SELECT * FROM previous
+        ORDER BY decided_at DESC, history_id IS NULL DESC, history_id DESC, source_id, article_key
       `,
         )
-        .all(searchRunId)
+        .all(searchRunId, searchRunId)
         .map((row) => ({
           sourceId: String(row.source_id),
           articleKey: String(row.article_key),
           outcome: row.outcome as ManualFilterDecision["outcome"],
           reason: String(row.reason),
           tags: JSON.parse(String(row.tags)) as string[],
+          ...(typeof row.new_tag === "string" && {
+            newTag: JSON.parse(row.new_tag) as NewExclusionTag,
+          }),
           decidedAt: String(row.decided_at),
           ai: JSON.parse(String(row.ai_decision)) as {
-            outcome: "pending";
+            outcome: FilterDecision["outcome"];
             reason: string;
+            tags?: string[];
           },
         }));
     },
@@ -272,46 +396,66 @@ export function newsFilterStore(
         outcome,
         reason,
         tags,
+        newTag,
       }: ManualFilterDecision,
+      base: NewsFilterRules,
+      revision: number,
+      edit?: ExclusionRuleEdit,
+      manualDecidedAt?: string | null,
     ) {
-      return (
-        db
-          .prepare(
-            `
+      return transaction(() => {
+        if (ruleSettings(base).revision !== revision) return "rules_changed";
+        const saved =
+          db
+            .prepare(
+              `
           INSERT INTO news_filter_overrides (
             search_run_id, source_id, article_key, filter_run_id, outcome,
-            reason, tags, decided_at, ai_decision
+            reason, tags, new_tag, decided_at, ai_decision
           )
-          SELECT search_run_id, source_id, article_key, filter_run_id, ?, ?, ?, ?,
+          SELECT search_run_id, source_id, article_key, filter_run_id, ?, ?, ?, ?, ?,
             json_object(
-              'outcome', outcome, 'pendingReason', pending_reason, 'reason', reason,
+              'outcome', outcome, 'pendingReason', pending_reason, 'reason', reason, 'tags', json(tags),
               'evidence', json(evidence), 'originalUrl', original_url,
               'originalReadAt', original_read_at, 'decidedAt', decided_at
             )
           FROM news_filter_decisions
           WHERE search_run_id = ? AND source_id = ? AND article_key = ?
-            AND filter_run_id = ? AND outcome = 'pending'
+            AND filter_run_id = ?
+            AND (? = 0 OR ? IS (
+              SELECT manual.decided_at FROM news_filter_overrides AS manual
+              WHERE manual.search_run_id = news_filter_decisions.search_run_id
+                AND manual.source_id = news_filter_decisions.source_id
+                AND manual.article_key = news_filter_decisions.article_key
+                AND manual.filter_run_id = news_filter_decisions.filter_run_id
+            ))
           ON CONFLICT (search_run_id, source_id, article_key, filter_run_id) DO UPDATE SET
             outcome = excluded.outcome, reason = excluded.reason, tags = excluded.tags,
-            decided_at = excluded.decided_at
+            new_tag = excluded.new_tag, decided_at = excluded.decided_at
         `,
-          )
-          .run(
-            outcome,
-            reason,
-            JSON.stringify(tags),
-            new Date().toISOString(),
-            searchRunId,
-            sourceId,
-            articleKey,
-            filterRunId,
-          ).changes !== 0
-      );
+            )
+            .run(
+              outcome,
+              reason,
+              JSON.stringify(tags),
+              newTag ? JSON.stringify(newTag) : null,
+              new Date().toISOString(),
+              searchRunId,
+              sourceId,
+              articleKey,
+              filterRunId,
+              Number(manualDecidedAt !== undefined),
+              manualDecidedAt ?? null,
+            ).changes !== 0;
+        if (!saved) return "decision_changed";
+        if (edit) saveRuleEdit(base, edit, revision);
+        return "saved";
+      });
     },
     begin(
       searchRunId: string,
       action: "start" | "resume" | "rerun",
-      rules: NewsFilterRules,
+      base: NewsFilterRules,
       total: number,
     ) {
       return transaction(() => {
@@ -328,6 +472,7 @@ export function newsFilterStore(
           return { ...previous, status: "running" as const, stopReason: null };
         }
         if (action === "start" && previous) return;
+        const { rules } = ruleSettings(base);
         const id = randomUUID();
         db.prepare(
           `

@@ -30,9 +30,19 @@ import {
 } from "./news-filter.ts";
 import {
   filterArticleId,
+  type ExclusionRuleEdit,
   type ManualFilterDecision,
 } from "./news-filter-store.ts";
 import { newsFilterRules, type NewsFilterRules } from "./news-filter-rules.ts";
+import {
+  matchingExclusionTag,
+  newExclusionTag,
+} from "./exclusion-tag-suggestion.ts";
+import { GeminiHttpError } from "./gemini-requests.ts";
+import {
+  classificationProblemLabel,
+  NewsClassifierRequestError,
+} from "./news-filter-errors.ts";
 import {
   EvaluationError,
   evaluationRequest,
@@ -144,25 +154,42 @@ async function readSearchRequest(
   }
 }
 
-async function readFilterOverride(
-  request: IncomingMessage,
-  rules: NewsFilterRules,
-): Promise<ManualFilterDecision> {
-  const json = (await readJsonBody(request)) as Record<string, unknown> | null;
-  const { sourceId, articleKey, filterRunId, outcome, reason, tags } =
-    json ?? {};
+function filterOverrideTarget(json: Record<string, unknown> | null) {
+  const { sourceId, articleKey, filterRunId } = json ?? {};
   if (
     typeof sourceId !== "string" ||
     !sourceId ||
     typeof articleKey !== "string" ||
     !articleKey ||
     typeof filterRunId !== "string" ||
-    !filterRunId ||
+    !filterRunId
+  ) {
+    throw new RequestError(400, "請提供文章及篩選執行。");
+  }
+  return { sourceId, articleKey, filterRunId };
+}
+
+function readFilterOverride(
+  json: Record<string, unknown> | null,
+  rules: NewsFilterRules,
+): { decision: ManualFilterDecision; edit?: ExclusionRuleEdit } {
+  const target = filterOverrideTarget(json);
+  const { outcome, reason, tags } = json ?? {};
+  if (
     (outcome !== "keep" && outcome !== "exclude") ||
     typeof reason !== "string" ||
     !reason.trim()
   ) {
     throw new RequestError(400, "請提供文章、篩選執行、人工判定及理由。");
+  }
+  const newTag = newExclusionTag(json?.newTag);
+  if (
+    json?.newTag !== undefined &&
+    (!newTag ||
+      outcome !== "exclude" ||
+      matchingExclusionTag(Object.keys(rules.tags), newTag.name))
+  ) {
+    throw new RequestError(400, "請提供新的排除標籤名稱及說明。");
   }
   if (
     !Array.isArray(tags) ||
@@ -170,21 +197,44 @@ async function readFilterOverride(
       (tag): tag is string =>
         typeof tag === "string" && Object.hasOwn(rules.tags, tag),
     ) ||
-    (outcome === "exclude") !== tags.length > 0
+    (outcome === "exclude") !== (tags.length > 0 || !!newTag)
   ) {
     throw new RequestError(
       400,
-      "明確排除須選擇至少一個已定義的排除標籤；保留請送出空標籤列表。",
+      "明確排除須選擇至少一個排除標籤。保留請清空標籤。",
     );
   }
+  const revisedTag = newExclusionTag(json?.reviseTag);
+  if (
+    (json?.reviseTag !== undefined &&
+      (!revisedTag ||
+        outcome !== "exclude" ||
+        !tags.includes(revisedTag.name))) ||
+    (json?.publishNewTag !== undefined &&
+      (typeof json.publishNewTag !== "boolean" ||
+        (json.publishNewTag && (!newTag || revisedTag))))
+  ) {
+    throw new RequestError(400, "請先選擇要更新的排除標籤，再確認修改規則。");
+  }
+  const edit = json?.publishNewTag ? newTag : revisedTag;
   return {
-    sourceId,
-    articleKey,
-    filterRunId,
-    outcome,
-    reason: reason.trim(),
-    tags: [...new Set(tags)],
+    decision: {
+      ...target,
+      outcome,
+      reason: reason.trim(),
+      tags: [...new Set([...tags, ...(newTag ? [newTag.name] : [])])],
+      newTag,
+    },
+    edit: edit && { ...edit, enabled: true },
   };
+}
+
+function checkExclusionRulesRevision(requested: unknown, current: number) {
+  if (requested !== current)
+    throw new RequestError(
+      409,
+      "排除標籤已變更。請重新開啟人工改判或規則管理後再試。",
+    );
 }
 
 export function createSearchServer(
@@ -590,7 +640,7 @@ export function createSearchServer(
 
     const filterMatch = path?.match(
       new RegExp(
-        `^/search-runs/(${runIdPattern})/news-filter(?:/(start|resume|rerun|stop|override))?$`,
+        `^/search-runs/(${runIdPattern})/news-filter(?:/(start|resume|rerun|stop|override|suggest-exclusion-tag|exclusion-rules))?$`,
       ),
     );
     if (filterMatch) {
@@ -601,14 +651,153 @@ export function createSearchServer(
         return sendJson(response, 200, filter.view(id));
       }
       if (request.method === "POST" && action === "override") {
-        const decision = await readFilterOverride(request, filterRules);
-        if (!runs.newsFilter.saveOverride(id, decision)) {
+        const json = (await readJsonBody(request)) as Record<
+          string,
+          unknown
+        > | null;
+        const settings = runs.newsFilter.ruleSettings(filterRules);
+        if (
+          json?.rulesRevision !== undefined ||
+          json?.reviseTag ||
+          json?.publishNewTag
+        )
+          checkExclusionRulesRevision(json?.rulesRevision, settings.revision);
+        const { decision, edit } = readFilterOverride(json, settings.rules);
+        if (
+          json?.publishNewTag &&
+          edit &&
+          matchingExclusionTag(
+            settings.edits.map(({ name }) => name),
+            edit.name,
+          )
+        )
+          throw new RequestError(
+            409,
+            "已有同名的自訂標籤。請在「管理共用排除標籤」查看或重新啟用。",
+          );
+        const manualDecidedAt = json?.manualDecidedAt;
+        if (
+          manualDecidedAt !== undefined &&
+          manualDecidedAt !== null &&
+          typeof manualDecidedAt !== "string"
+        )
+          throw new RequestError(400, "人工改判紀錄格式有誤。");
+        const result = runs.newsFilter.saveOverride(
+          id,
+          decision,
+          filterRules,
+          settings.revision,
+          edit,
+          manualDecidedAt,
+        );
+        if (result === "rules_changed")
+          checkExclusionRulesRevision(
+            settings.revision,
+            runs.newsFilter.ruleSettings(filterRules).revision,
+          );
+        if (result !== "saved") {
           throw new RequestError(
             409,
             "目前的 AI 判定已變更，請重新載入新聞篩選結果。",
           );
         }
         return sendJson(response, 200, filter.view(id));
+      }
+      if (request.method === "POST" && action === "exclusion-rules") {
+        const json = (await readJsonBody(request)) as Record<
+          string,
+          unknown
+        > | null;
+        const settings = runs.newsFilter.ruleSettings(filterRules);
+        checkExclusionRulesRevision(json?.rulesRevision, settings.revision);
+        const tag = newExclusionTag(json);
+        const previous = settings.edits.find(({ name }) => name === tag?.name);
+        if (
+          !tag ||
+          !previous ||
+          typeof json?.enabled !== "boolean" ||
+          (!previous.custom && !json.enabled)
+        )
+          throw new RequestError(400, "請選擇有效的排除標籤及適用說明。");
+        if (
+          !runs.newsFilter.updateRule(
+            filterRules,
+            { ...tag, enabled: json.enabled },
+            settings.revision,
+          )
+        )
+          checkExclusionRulesRevision(
+            settings.revision,
+            runs.newsFilter.ruleSettings(filterRules).revision,
+          );
+        return sendJson(response, 200, filter.view(id));
+      }
+      if (request.method === "POST" && action === "suggest-exclusion-tag") {
+        if (!newsClassifier?.suggestExclusionTag)
+          throw new RequestError(503, "目前無法使用 AI 推薦排除標籤。");
+        const json = (await readJsonBody(request)) as Record<
+          string,
+          unknown
+        > | null;
+        const settings = runs.newsFilter.ruleSettings(filterRules);
+        if (json?.rulesRevision !== undefined)
+          checkExclusionRulesRevision(json.rulesRevision, settings.revision);
+        const target = filterOverrideTarget(json);
+        const articleId = filterArticleId(target);
+        const decision = runs.newsFilter
+          .decisions(id)
+          .find(
+            (item) =>
+              item.filterRunId === target.filterRunId &&
+              filterArticleId(item) === articleId,
+          );
+        const article = filterSnapshotItems(
+          found.artifacts?.json,
+          found.run.sources,
+        ).find((item) => filterArticleId(item) === articleId);
+        if (!decision || !article)
+          throw new RequestError(
+            409,
+            "目前的 AI 判定已變更，請重新載入新聞篩選結果。",
+          );
+        const manualReason =
+          typeof json?.reason === "string" ? json.reason.trim() : undefined;
+        const controller = new AbortController();
+        response.once("close", () => controller.abort());
+        try {
+          const suggestion = await filter.suggestExclusionTag(
+            {
+              title: article.title,
+              summary: article.description?.trim(),
+              aiReason: decision.reason,
+              manualReason,
+            },
+            settings.rules,
+            controller.signal,
+          );
+          if (!controller.signal.aborted) {
+            checkExclusionRulesRevision(
+              settings.revision,
+              runs.newsFilter.ruleSettings(filterRules).revision,
+            );
+            return sendJson(response, 200, suggestion);
+          }
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          if (error instanceof GeminiHttpError) {
+            throw new RequestError(
+              error.status === 429 ? 429 : 502,
+              classificationProblemLabel({
+                kind: "http",
+                httpStatus: error.status,
+              }) + "。請稍後再試。",
+            );
+          }
+          if (error instanceof NewsClassifierRequestError)
+            throw new RequestError(502, error.message + "。請稍後再試。");
+          throw error;
+        }
+        return;
       }
       if (request.method === "POST" && action === "stop") {
         if (!filter.stop(id))

@@ -8,6 +8,8 @@ import { test, type TestContext } from "node:test";
 import { chromium } from "playwright";
 import { readFinalizedEvaluationBatch } from "../src/evaluation-batches.ts";
 import { geminiNewsClassifier } from "../src/gemini-news-filter.ts";
+import { geminiNewsEmbeddings } from "../src/gemini-embeddings.ts";
+import { scheduleGeminiRequests } from "../src/gemini-requests.ts";
 import { createSearchServer } from "../src/http.ts";
 import { openSearchRuns } from "../src/search-runs.ts";
 import { searchWindow } from "../src/search.ts";
@@ -584,6 +586,360 @@ test(
 );
 
 test(
+  "recommends tags for completed searches and applies only confirmed rule changes",
+  { timeout: 15_000 },
+  async (t) => {
+    const { runId, serve } = await fixture(t, [
+      "道路工程",
+      "橋梁工程",
+      "天氣報導",
+    ]);
+    const newTag = { name: "公共工程", description: "地方道路和橋梁工程。" };
+    const revisedTag = {
+      name: "公共工程",
+      description: "地方道路、橋梁和隧道工程。",
+    };
+    const classifiedVersions: string[] = [];
+    let limitSuggestion = false;
+    const options: Parameters<typeof createSearchServer>[2] = {
+      newsClassifier: geminiNewsClassifier("offline-key", async (_, init) => {
+        const input = JSON.parse(String(init?.body));
+        const article = JSON.parse(input.contents[0].parts[0].text);
+        const instruction = input.systemInstruction.parts[0].text;
+        const hasRule = instruction.includes("公共工程");
+        const suggest =
+          input.generationConfig.responseJsonSchema.properties.kind;
+        if (suggest && limitSuggestion)
+          return new Response(null, {
+            status: 429,
+            headers: { "Retry-After": "1" },
+          });
+        if (!suggest) classifiedVersions.push(instruction);
+        const result = !suggest
+          ? {
+              outcome: "exclude",
+              tags: hasRule ? [newTag.name] : [],
+              reason: "需人工複核。",
+            }
+          : article.title === "天氣報導"
+            ? { kind: "none" }
+            : hasRule
+              ? {
+                  kind: "existing",
+                  name: newTag.name,
+                  description: revisedTag.description,
+                  reason: "主要說明橋梁維修。",
+                }
+              : { kind: "new", ...newTag, reason: "主要說明道路施工。" };
+        return Response.json({
+          candidates: [
+            { content: { parts: [{ text: JSON.stringify(result) }] } },
+          ],
+        });
+      }),
+    };
+    let service = await serve(options);
+    try {
+      await service.request(runId, "start");
+      const initial = await service.until("complete");
+      const key = (i: number) => ({
+        articleKey: origin + "/" + i,
+        sourceId: i % 2 ? "government" : "media",
+        filterRunId: initial.run.id,
+      });
+      const post = (action: string, body: unknown, status = 200) =>
+        service.request(runId, action, status, body);
+      const suggestion = await post("suggest-exclusion-tag", key(0));
+      assert.deepEqual(suggestion, {
+        kind: "new",
+        ...newTag,
+        reason: "主要說明道路施工。",
+      });
+      assert.deepEqual(await post("suggest-exclusion-tag", key(2)), {
+        kind: "none",
+      });
+      limitSuggestion = true;
+      await post("suggest-exclusion-tag", key(0), 429);
+      limitSuggestion = false;
+      assert.deepEqual(await service.request(), initial);
+
+      const exclude = {
+        ...key(0),
+        outcome: "exclude",
+        reason: suggestion.reason,
+        tags: [],
+        manualDecidedAt: null,
+        rulesRevision: initial.exclusionTagsRevision,
+      };
+      await post("override", exclude, 400);
+      await post(
+        "override",
+        { ...exclude, newTag, publishNewTag: true, filterRunId: "stale" },
+        409,
+      );
+      assert.deepEqual(await service.request(), initial);
+      const local = await post("override", { ...exclude, newTag });
+      const first = local.decisions.find(
+        (item: { articleKey: string }) => item.articleKey === key(0).articleKey,
+      );
+      assert.equal(first.effectiveOutcome, "exclude");
+      assert.deepEqual(first.manual.newTag, newTag);
+      assert.ok(!Object.hasOwn(local.exclusionTags, newTag.name));
+
+      const manualTag = { name: "氣象資訊", description: "單篇氣象報導。" };
+      const manuallyExcluded = await post("override", {
+        ...exclude,
+        ...key(2),
+        reason: "文章內容是天氣預報。",
+        newTag: manualTag,
+      });
+      const manualDecision = manuallyExcluded.decisions.find(
+        (item: { articleKey: string }) => item.articleKey === key(2).articleKey,
+      );
+      assert.equal(manualDecision.effectiveOutcome, "exclude");
+      assert.deepEqual(manualDecision.manual.newTag, manualTag);
+      assert.ok(!Object.hasOwn(manuallyExcluded.exclusionTags, manualTag.name));
+
+      const published = await post("override", {
+        ...exclude,
+        newTag,
+        publishNewTag: true,
+        manualDecidedAt: first.manual.decidedAt,
+      });
+      assert.equal(published.exclusionTags[newTag.name], newTag.description);
+      assert.equal(published.run.ruleVersion, initial.run.ruleVersion);
+      const existing = await post("suggest-exclusion-tag", {
+        ...key(1),
+        rulesRevision: published.exclusionTagsRevision,
+      });
+      assert.deepEqual(existing, {
+        kind: "existing",
+        ...newTag,
+        proposedDescription: revisedTag.description,
+        reason: "主要說明橋梁維修。",
+      });
+      const amend = {
+        ...exclude,
+        ...key(1),
+        reason: existing.reason,
+        tags: [newTag.name],
+        reviseTag: revisedTag,
+      };
+      await post("override", amend, 409);
+      assert.deepEqual(await service.request(), published);
+      const revised = await post("override", {
+        ...amend,
+        rulesRevision: published.exclusionTagsRevision,
+      });
+      assert.equal(revised.exclusionTags[newTag.name], revisedTag.description);
+      assert.equal(revised.run.ruleVersion, initial.run.ruleVersion);
+      assert.equal(revised.exclusionRuleEdits.length, 1);
+      await service.close();
+      service = await serve(options);
+      assert.deepEqual(await service.request(), revised);
+
+      await post("rerun", undefined, 202);
+      const rerun = await service.until("complete");
+      assert.notEqual(rerun.run.ruleVersion, initial.run.ruleVersion);
+      assert.match(classifiedVersions.at(-1) ?? "", /地方道路、橋梁和隧道工程/);
+      assert.equal(rerun.previousOverrides.length, 4);
+      const disabled = await post("exclusion-rules", {
+        ...revisedTag,
+        enabled: false,
+        rulesRevision: rerun.exclusionTagsRevision,
+      });
+      assert.ok(!Object.hasOwn(disabled.exclusionTags, newTag.name));
+      assert.equal(disabled.run.ruleVersion, rerun.run.ruleVersion);
+      assert.deepEqual(disabled.previousOverrides, rerun.previousOverrides);
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+test(
+  "adds a manual tag when AI has no suggestion for an already-filtered article",
+  { timeout: 30_000, skip: !process.env.RUN_BROWSER_TESTS },
+  async (t) => {
+    const { runId, serve } = await fixture(t, ["地方橋梁工程"]);
+    let suggestions = 0;
+    const service = await serve({
+      newsClassifier: Object.assign(
+        async () => ({ outcome: "exclude", reason: "無適用標籤。" }),
+        {
+          async suggestExclusionTag() {
+            if (++suggestions === 2) return { kind: "none" };
+            return {
+              kind: "new",
+              name: "地方工程",
+              description: "地方公共工程。",
+              reason: "文章主軸是橋梁維修。",
+            };
+          },
+        },
+      ),
+    });
+    try {
+      await service.request(runId, "start");
+      const completed = await service.until("complete");
+      const browser = await chromium.launch();
+      try {
+        const page = await browser.newPage();
+        await page.goto(service.base + "/?run=" + runId);
+        await page.getByRole("tab", { name: /新聞篩選/ }).click();
+        await page.locator("#news-filter-outcome").selectOption("pending");
+        const open = async () => {
+          await page
+            .getByRole("button", { name: "人工改判", exact: true })
+            .click();
+          await page
+            .getByLabel("判定", { exact: true })
+            .selectOption("exclude");
+          await page.getByRole("button", { name: "AI 推薦排除標籤" }).click();
+        };
+        await open();
+        await page.getByLabel("使用新標籤").waitFor();
+        assert.equal(await page.getByLabel("使用新標籤").isChecked(), false);
+        await page.getByRole("button", { name: "確認改判" }).click();
+        await page.getByText("請選擇至少一個排除標籤。").waitFor();
+        assert.deepEqual(await service.request(), completed);
+        await page.getByRole("button", { name: "取消", exact: true }).click();
+        await open();
+        await page.getByText(/AI 找不到有足夠依據的排除標籤/).waitFor();
+        const override = page.getByRole("dialog", { name: "人工改判" });
+        await override.getByRole("button", { name: "手動新增標籤" }).click();
+        assert.equal(await override.getByLabel("使用新標籤").isChecked(), true);
+        await override.getByLabel("標籤名稱", { exact: true }).fill("橋梁工程");
+        await override
+          .getByLabel("適用說明", { exact: true })
+          .fill("地方公共工程。");
+        await override.getByLabel("改判理由").fill("報導內容是橋梁維修。");
+        await override.getByLabel("加入篩選規則，供之後重用").check();
+        await page.getByRole("button", { name: "確認改判" }).click();
+        await page
+          .getByRole("dialog", { name: "人工改判" })
+          .waitFor({ state: "hidden" });
+        await page.locator("#news-filter-outcome").selectOption("exclude");
+        await page
+          .getByText("橋梁工程 · 地方公共工程。", { exact: true })
+          .waitFor();
+        await page.getByRole("button", { name: "管理共用排除標籤" }).click();
+        await page
+          .getByRole("dialog", { name: "管理共用排除標籤" })
+          .getByLabel("啟用標籤")
+          .uncheck();
+        await page.getByRole("button", { name: "儲存規則" }).click();
+        await page
+          .getByRole("dialog", { name: "管理共用排除標籤" })
+          .waitFor({ state: "hidden" });
+        const saved = await service.request();
+        assert.equal(saved.decisions[0].effectiveOutcome, "exclude");
+        assert.equal(saved.exclusionRuleEdits[0].enabled, false);
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+test(
+  "persists overrides and same-round history for AI keeps and AI exclusions",
+  { timeout: 5000 },
+  async (t) => {
+    const { runId, serve } = await fixture(t, ["AI 排除", "AI 保留"]);
+    const options: Parameters<typeof createSearchServer>[2] = {
+      newsClassifier: Object.assign(
+        async ({ title }: { title: string }) =>
+          title === "AI 排除"
+            ? {
+                outcome: "exclude",
+                reason: "AI 歸類為投資。",
+                tags: ["市場行情與投資"],
+              }
+            : { outcome: "keep", reason: "AI 判定涉及申報。" },
+        {
+          async suggestExclusionTag() {
+            return {
+              kind: "existing",
+              name: "市場行情與投資",
+              reason: "只討論投資報酬。",
+            };
+          },
+        },
+      ),
+    };
+    let service = await serve(options);
+    try {
+      await service.request(runId, "start");
+      const initial = await service.until("complete");
+      const key = (index: number) => ({
+        sourceId: index === 0 ? "media" : "government",
+        articleKey: origin + "/" + index,
+        filterRunId: initial.run.id,
+      });
+      const recommend = await service.request(
+        runId,
+        "suggest-exclusion-tag",
+        200,
+        key(1),
+      );
+      assert.equal(recommend.name, "市場行情與投資");
+      assert.deepEqual(await service.request(), initial);
+
+      const keep = {
+        ...key(0),
+        outcome: "keep",
+        reason: "原文有官方的新解釋。",
+        tags: [],
+      };
+      const exclude = {
+        ...key(1),
+        outcome: "exclude",
+        reason: recommend.reason,
+        tags: [recommend.name],
+      };
+      await service.request(runId, "override", 200, keep);
+      const both = await service.request(runId, "override", 200, exclude);
+      const byArticle = (view: typeof both, index: number) =>
+        view.decisions.find(
+          ({ articleKey }: { articleKey: string }) =>
+            articleKey === key(index).articleKey,
+        );
+      assert.equal(byArticle(both, 0).outcome, "exclude");
+      assert.equal(byArticle(both, 0).effectiveOutcome, "keep");
+      assert.equal(byArticle(both, 1).outcome, "keep");
+      assert.equal(byArticle(both, 1).effectiveOutcome, "exclude");
+
+      await service.request(runId, "override", 409, {
+        ...keep,
+        manualDecidedAt: null,
+      });
+      assert.deepEqual(await service.request(), both);
+      const edited = await service.request(runId, "override", 200, {
+        ...keep,
+        reason: "原文明列新申報義務。",
+        manualDecidedAt: byArticle(both, 0).manual.decidedAt,
+      });
+      assert.equal(edited.previousOverrides.length, 1);
+      const [archived] = edited.previousOverrides;
+      assert.equal(archived.articleKey, key(0).articleKey);
+      assert.equal(archived.reason, keep.reason);
+      assert.equal(archived.ai.outcome, "exclude");
+      assert.equal(archived.ai.reason, "AI 歸類為投資。");
+      assert.deepEqual(archived.ai.tags, ["市場行情與投資"]);
+
+      await service.close();
+      service = await serve(options);
+      assert.deepEqual(await service.request(), edited);
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+test(
   "saves manual decisions per search and uses only effective keeps after filtering",
   { timeout: 5000 },
   async (t) => {
@@ -651,7 +1007,7 @@ test(
       await save({ ...exclude, tags: [] }, 400);
       await save({ ...exclude, tags: ["未知標籤"] }, 400);
       await save({ ...keep, reason: " " }, 400);
-      await save({ ...keep, ...key(2) }, 409);
+      await save({ ...keep, ...key(2), filterRunId: "stale" }, 409);
       await save(keep, 409, otherId);
       const saved = await save(keep);
       const decision = saved.decisions.find(
@@ -989,6 +1345,209 @@ test(
 );
 
 test(
+  "waits for Gemini's retry window before continuing the same filter run",
+  { timeout: 5000 },
+  async (t) => {
+    const { runId, serve } = await fixture(t, ["申報新聞"]);
+    const requests: number[] = [];
+    const classify = geminiNewsClassifier("offline-key", async () => {
+      requests.push(performance.now());
+      if (requests.length === 1) {
+        return new Response(null, {
+          status: 429,
+          headers: { "Retry-After": "1" },
+        });
+      }
+      return Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    outcome: "keep",
+                    reason: "具體申報義務。",
+                    tags: [],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      });
+    });
+    const service = await serve({ newsClassifier: classify });
+    try {
+      await service.request(runId, "start");
+      const finished = await service.until("complete");
+      assert.equal(finished.run.completed, 1);
+      assert.equal(finished.errors[0].retryResult, "recovered");
+      assert.equal(requests.length, 2);
+      assert.ok(
+        requests[1] - requests[0] >= 990,
+        "the retry must wait for Retry-After",
+      );
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+test(
+  "shares spacing and 429 cooldown between embeddings and filtering",
+  { timeout: 5000 },
+  async (t) => {
+    const { runId, serve } = await fixture(t, ["申報新聞"]);
+    const schedule = scheduleGeminiRequests(45);
+    const firstStarted = deferred<void>();
+    const release = deferred<void>();
+    let cooldownAt = 0;
+    const starts: number[] = [];
+    const embeddings = geminiNewsEmbeddings(
+      "offline-key",
+      schedule,
+      async () => {
+        starts.push(performance.now());
+        if (starts.length === 1) {
+          firstStarted.resolve();
+          await release.promise;
+          cooldownAt = performance.now();
+          return Response.json(
+            {
+              error: {
+                details: [
+                  {
+                    "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                    retryDelay: "0.1s",
+                  },
+                ],
+              },
+            },
+            { status: 429 },
+          );
+        }
+        return Response.json({ embedding: { values: [1, 2] } });
+      },
+    );
+    const classifier = geminiNewsClassifier(
+      "offline-key",
+      async () => {
+        starts.push(performance.now());
+        return Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      outcome: "keep",
+                      reason: "具體申報義務。",
+                      tags: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      },
+      schedule,
+    );
+    const service = await serve({
+      newsClassifier: classifier,
+      filterTimeoutMs: 25,
+    });
+    const limited = assert.rejects(embeddings.embed("文章向量"), /HTTP 429/);
+    try {
+      await firstStarted.promise;
+      const controller = new AbortController();
+      const cancelled = assert.rejects(
+        embeddings.embed("取消排隊", controller.signal),
+        { name: "AbortError" },
+      );
+      controller.abort();
+      await cancelled;
+      await service.request(runId, "start");
+      const pending = await service.request(runId);
+      assert.equal(pending.run?.modelUsage?.requests ?? 0, 0);
+      assert.equal(starts.length, 1);
+      release.resolve();
+      await limited;
+      const finished = await service.until("complete");
+      assert.equal(finished.run.completed, 1);
+      assert.equal(finished.run.modelUsage.requests, 1);
+      assert.deepEqual(await embeddings.embed("下一次向量"), [1, 2]);
+      assert.equal(starts.length, 3);
+      assert.ok(starts[1] - cooldownAt >= 95);
+      assert.ok(starts[2] - starts[1] >= 43);
+    } finally {
+      release.resolve();
+      await limited;
+      await service.close();
+    }
+  },
+);
+
+test(
+  "keeps completed decisions when Gemini asks for a longer cooldown",
+  { timeout: 5000 },
+  async (t) => {
+    const { runId, serve } = await fixture(t, ["已判讀", "待判讀"]);
+    let calls = 0;
+    const classify = geminiNewsClassifier("offline-key", async () => {
+      calls++;
+      if (calls === 2) {
+        return Response.json(
+          {
+            error: {
+              details: [
+                {
+                  "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                  retryDelay: "90s",
+                },
+              ],
+            },
+          },
+          { status: 429 },
+        );
+      }
+      return Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    outcome: "keep",
+                    reason: "具體申報義務。",
+                    tags: [],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      });
+    });
+    const service = await serve({ newsClassifier: classify });
+    try {
+      await service.request(runId, "start");
+      const limited = await service.until("failed");
+      assert.equal(limited.run.completed, 1);
+      assert.match(limited.run.stopReason, /90 秒後繼續篩選/);
+      assert.equal(calls, 2);
+      await service.request(runId, "resume");
+      const resumed = await service.until("complete");
+      assert.equal(resumed.run.id, limited.run.id);
+      assert.equal(resumed.run.completed, 2);
+      assert.equal(calls, 3);
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+test(
   "persists safe Gemini errors with status codes and the outcome of each retry",
   { timeout: 5000 },
   async (t) => {
@@ -997,7 +1556,10 @@ test(
     const classify = geminiNewsClassifier("offline-key", async () => {
       requestNumber++;
       if (requestNumber === 1)
-        return new Response("private provider message", { status: 429 });
+        return new Response("private provider message", {
+          status: 429,
+          headers: { "Retry-After": "0" },
+        });
       if (requestNumber === 2) return new Response(null, { status: 503 });
       if (requestNumber === 3) throw new TypeError("private network details");
       return Response.json({

@@ -220,6 +220,9 @@
                     <option value="pending">待確認</option>
                   </select>
                 </label>
+                <button id="manage-exclusion-rules" type="button" hidden>
+                  管理共用排除標籤
+                </button>
               </div>
               <p id="news-filter-status" class="hint" role="status"></p>
               <p
@@ -287,12 +290,105 @@
         </label>
         <fieldset id="filter-override-tags" hidden>
           <legend>排除標籤（至少選一個）</legend>
+          <button id="suggest-exclusion-tag" type="button">
+            AI 推薦排除標籤
+          </button>
+          <button id="add-manual-exclusion-tag" type="button">
+            手動新增標籤
+          </button>
+          <p
+            id="exclusion-tag-suggestion-status"
+            class="hint"
+            role="status"
+          ></p>
+          <button id="use-suggested-exclusion-reason" type="button" hidden>
+            套用 AI 改判理由
+          </button>
+          <fieldset id="new-exclusion-tag" class="exclusion-tag-draft" hidden>
+            <legend>新標籤</legend>
+            <label class="override-tag">
+              <input id="select-new-exclusion-tag" type="checkbox" />
+              使用新標籤
+            </label>
+            <label>
+              標籤名稱
+              <input id="new-exclusion-tag-name" maxlength="40" />
+            </label>
+            <label>
+              適用說明
+              <textarea
+                id="new-exclusion-tag-description"
+                rows="2"
+                maxlength="300"
+              ></textarea>
+            </label>
+            <label class="override-tag">
+              <input id="publish-new-exclusion-tag" type="checkbox" />
+              加入篩選規則，供之後重用
+            </label>
+          </fieldset>
+          <fieldset
+            id="revise-exclusion-tag"
+            class="exclusion-tag-draft"
+            hidden
+          >
+            <legend>更新既有標籤</legend>
+            <p id="existing-exclusion-tag-description" class="hint"></p>
+            <label class="override-tag">
+              <input id="confirm-revise-exclusion-tag" type="checkbox" />
+              更新原本的適用說明
+            </label>
+            <label>
+              更新後的說明
+              <textarea
+                id="revised-exclusion-tag-description"
+                rows="2"
+                maxlength="300"
+              ></textarea>
+            </label>
+          </fieldset>
           <div id="filter-override-tag-options"></div>
         </fieldset>
         <p id="filter-override-error" role="alert"></p>
         <div class="event-actions">
-          <button type="submit" class="primary">儲存改判</button>
+          <button type="submit" class="primary">確認改判</button>
           <button id="cancel-filter-override" type="button">取消</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="exclusion-rule-dialog" aria-labelledby="exclusion-rule-title">
+      <form id="exclusion-rule-form">
+        <h2 id="exclusion-rule-title">管理共用排除標籤</h2>
+        <p class="hint">
+          這裡可以修改已加入篩選規則的標籤說明，或停用自訂標籤。新增單篇文章的標籤請到該篇的「人工改判」。
+        </p>
+        <p id="exclusion-rule-empty" class="hint">
+          目前沒有自訂標籤或修改過的說明。
+        </p>
+        <div id="exclusion-rule-fields" hidden>
+          <label
+            >排除標籤
+            <select id="exclusion-rule-name"></select
+          ></label>
+          <label>
+            適用說明
+            <textarea
+              id="exclusion-rule-description"
+              maxlength="300"
+              rows="3"
+            ></textarea>
+          </label>
+          <label id="exclusion-rule-enabled-option" class="override-tag">
+            <input id="exclusion-rule-enabled" type="checkbox" />
+            啟用標籤
+          </label>
+        </div>
+        <p id="exclusion-rule-error" role="alert"></p>
+        <div class="event-actions">
+          <button id="save-exclusion-rule" type="submit" class="primary">
+            儲存規則
+          </button>
+          <button id="close-exclusion-rules" type="button">關閉</button>
         </div>
       </form>
     </dialog>

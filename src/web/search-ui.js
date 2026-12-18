@@ -67,7 +67,30 @@ const overrideOutcome = byId("filter-override-outcome");
 const overrideReason = byId("filter-override-reason");
 const overrideTags = byId("filter-override-tags");
 const overrideError = byId("filter-override-error");
+const suggestTagButton = byId("suggest-exclusion-tag");
+const suggestionStatus = byId("exclusion-tag-suggestion-status");
+const newTagOption = byId("new-exclusion-tag");
+const newTagSelected = byId("select-new-exclusion-tag");
+const newTagName = byId("new-exclusion-tag-name");
+const newTagDescription = byId("new-exclusion-tag-description");
+const publishNewTag = byId("publish-new-exclusion-tag");
+const reviseTagOption = byId("revise-exclusion-tag");
+const reviseTagSelected = byId("confirm-revise-exclusion-tag");
+const revisedTagDescription = byId("revised-exclusion-tag-description");
+const useSuggestedReason = byId("use-suggested-exclusion-reason");
+const ruleDialog = byId("exclusion-rule-dialog");
+const ruleName = byId("exclusion-rule-name");
+const ruleDescription = byId("exclusion-rule-description");
+const ruleEnabled = byId("exclusion-rule-enabled");
+const ruleError = byId("exclusion-rule-error");
+const manageRules = byId("manage-exclusion-rules");
 let overrideTarget;
+let overrideRulesRevision;
+let revisedTagName;
+let suggestedReason;
+let suggestionController;
+let ruleEditorView;
+let ruleSaving = false;
 const filterLabels = { keep: "保留", exclude: "明確排除", pending: "待確認" };
 const filterEvidenceLabels = {
   title: "標題",
@@ -450,7 +473,7 @@ function appendFilterDecision(row, article, decision) {
       element("p", manual.reason, "decision-note"),
       element("p", runDate.format(new Date(manual.decidedAt)), "decision-note"),
     );
-    appendDecisionTags(panel, manual.tags);
+    appendDecisionTags(panel, manual.tags, manual.newTag);
   }
   const status = element(
     "p",
@@ -458,14 +481,10 @@ function appendFilterDecision(row, article, decision) {
     manual ? "decision-note" : "article-decision",
   );
   (manual ? panel : heading).append(status);
-  if (decision.outcome === "pending") {
-    const button = element("button", manual ? "編輯人工改判" : "人工改判");
-    button.type = "button";
-    button.addEventListener("click", () =>
-      openFilterOverride(article, decision),
-    );
-    heading.append(button);
-  }
+  const button = element("button", manual ? "編輯人工改判" : "人工改判");
+  button.type = "button";
+  button.addEventListener("click", () => openFilterOverride(article, decision));
+  heading.append(button);
   if (decision.pendingReason) {
     status.append(
       decision.pendingReason === "no_exclusion_tag"
@@ -507,7 +526,7 @@ function appendFilterDecision(row, article, decision) {
         ),
         element("p", record.reason, "decision-note"),
       );
-      appendDecisionTags(entry, record.tags);
+      appendDecisionTags(entry, record.tags, record.newTag);
       entry.append(
         element(
           "p",
@@ -518,27 +537,137 @@ function appendFilterDecision(row, article, decision) {
           "decision-note",
         ),
       );
+      appendDecisionTags(entry, record.ai.tags ?? []);
       records.append(entry);
     }
     panel.append(records);
   }
 }
 
-function appendDecisionTags(panel, values) {
+function appendDecisionTags(panel, values, newTag) {
   if (!values.length) return;
   const tags = element("p", undefined, "decision-tags");
   tags.append(...values.map((tag) => element("span", tag, "decision-tag")));
   panel.append(tags);
+  if (newTag) {
+    panel.append(
+      element("p", newTag.name + " · " + newTag.description, "decision-note"),
+    );
+  }
+}
+
+function showNewExclusionTag(tag, checked = false) {
+  newTagOption.hidden = !tag;
+  newTagSelected.checked = checked;
+  newTagName.value = tag?.name ?? "";
+  newTagDescription.value = tag?.description ?? "";
+  publishNewTag.checked = false;
+}
+
+function showExistingExclusionTag(tag) {
+  revisedTagName = tag?.name;
+  reviseTagOption.hidden = !tag;
+  reviseTagSelected.checked = false;
+  byId("existing-exclusion-tag-description").textContent = tag
+    ? "原本的說明 · " + tag.description
+    : "";
+  revisedTagDescription.value =
+    tag?.proposedDescription ?? tag?.description ?? "";
+}
+
+async function suggestExclusionTag() {
+  if (!overrideTarget || suggestionController || filterActionPending) return;
+  const { sourceId, articleKey, filterRunId } = overrideTarget;
+  const controller = new AbortController();
+  suggestionController = controller;
+  suggestTagButton.disabled = true;
+  suggestionStatus.textContent = "正在取得 AI 推薦…";
+  try {
+    const suggestion = await request(
+      runPath(runId) + "/news-filter/suggest-exclusion-tag",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceId,
+          articleKey,
+          filterRunId,
+          reason: overrideReason.value.trim(),
+          rulesRevision: overrideRulesRevision,
+        }),
+        signal: controller.signal,
+      },
+    );
+    if (controller.signal.aborted) return;
+    if (suggestion.kind === "new") {
+      showExistingExclusionTag();
+      if (newTagSelected.checked) {
+        suggestionStatus.textContent =
+          "AI 建議「" + suggestion.name + "」 · " + suggestion.description;
+      } else {
+        showNewExclusionTag(suggestion);
+        suggestionStatus.textContent = "AI 建議新標籤。請勾選後確認改判。";
+      }
+    } else if (suggestion.kind === "existing") {
+      if (!newTagSelected.checked) showNewExclusionTag();
+      showExistingExclusionTag(suggestion);
+      suggestionStatus.textContent =
+        "AI 推薦既有標籤「" + suggestion.name + "」。請在下方勾選。";
+    } else {
+      suggestionStatus.textContent =
+        "AI 找不到有足夠依據的排除標籤。你可以選擇既有標籤，或按「手動新增標籤」。";
+    }
+    suggestedReason = suggestion.reason;
+    if (suggestedReason && !overrideReason.value.trim())
+      overrideReason.value = suggestedReason;
+    useSuggestedReason.hidden =
+      !suggestedReason || overrideReason.value === suggestedReason;
+  } catch (error) {
+    if (!controller.signal.aborted)
+      suggestionStatus.textContent = error.message;
+  } finally {
+    if (suggestionController === controller) {
+      suggestionController = undefined;
+      suggestTagButton.disabled = false;
+    }
+  }
+}
+
+function cancelTagSuggestion() {
+  suggestionController?.abort();
+  suggestionController = undefined;
+  suggestTagButton.disabled = false;
+  suggestionStatus.textContent = "";
+}
+
+function addManualExclusionTag() {
+  if (filterActionPending) return;
+  if (suggestionController) cancelTagSuggestion();
+  if (newTagOption.hidden) showNewExclusionTag({ name: "", description: "" });
+  newTagSelected.checked = true;
+  overrideError.textContent = "";
+  newTagName.focus();
 }
 
 function openFilterOverride(article, decision) {
   overrideTarget = decision;
+  overrideRulesRevision = filterView.exclusionTagsRevision;
   byId("filter-override-article").replaceChildren(
     trustedLink(article.url, article.title),
   );
   overrideOutcome.value = decision.manual?.outcome ?? "";
   overrideReason.value = decision.manual?.reason ?? "";
   overrideTags.hidden = overrideOutcome.value !== "exclude";
+  cancelTagSuggestion();
+  showExistingExclusionTag();
+  useSuggestedReason.hidden = true;
+  suggestedReason = undefined;
+  const savedTag = decision.manual?.newTag;
+  const articleTag =
+    savedTag && !Object.hasOwn(filterView.exclusionTags, savedTag.name)
+      ? savedTag
+      : undefined;
+  showNewExclusionTag(articleTag, !!articleTag);
   byId("filter-override-tag-options").replaceChildren(
     ...Object.entries(filterView.exclusionTags).map(([tag, description]) => {
       const { label, input } = checkChoice(tag, tag, "override-tag");
@@ -559,19 +688,53 @@ async function saveFilterOverride(event) {
   const reason = overrideReason.value.trim();
   const tags =
     outcome === "exclude"
-      ? [...overrideTags.querySelectorAll("input:checked")].map(
-          (input) => input.value,
-        )
+      ? [
+          ...byId("filter-override-tag-options").querySelectorAll(
+            "input:checked",
+          ),
+        ].map((input) => input.value)
       : [];
-  if (!reason || (outcome === "exclude" && !tags.length)) {
+  const newTag =
+    outcome === "exclude" && newTagSelected.checked
+      ? {
+          name: newTagName.value.trim(),
+          description: newTagDescription.value.trim(),
+        }
+      : undefined;
+  const reviseTag =
+    outcome === "exclude" && reviseTagSelected.checked
+      ? {
+          name: revisedTagName,
+          description: revisedTagDescription.value.trim(),
+        }
+      : undefined;
+  if (!reason || (outcome === "exclude" && !tags.length && !newTag)) {
     overrideError.textContent = reason
       ? "請選擇至少一個排除標籤。"
       : "請填寫改判理由。";
-    (reason ? overrideTags.querySelector("input") : overrideReason).focus();
+    const firstTag = newTagOption.hidden
+      ? (byId("filter-override-tag-options").querySelector("input") ??
+        suggestTagButton)
+      : newTagSelected;
+    (reason ? firstTag : overrideReason).focus();
+    return;
+  }
+  if (newTag && (!newTag.name || !newTag.description)) {
+    overrideError.textContent = "請填寫新標籤的名稱和適用說明。";
+    (newTag.name ? newTagDescription : newTagName).focus();
+    return;
+  }
+  if (
+    (reviseTag && (!tags.includes(reviseTag.name) || !reviseTag.description)) ||
+    (reviseTag && newTag && publishNewTag.checked)
+  ) {
+    overrideError.textContent =
+      "請選取要更新的標籤並填寫名稱和說明。每次確認可更新一個共用標籤。";
     return;
   }
 
   const version = runVersion;
+  cancelTagSuggestion();
   const save = overrideForm.querySelector("[type=submit]");
   filterActionPending = true;
   save.disabled = true;
@@ -588,6 +751,11 @@ async function saveFilterOverride(event) {
         outcome,
         reason,
         tags,
+        newTag,
+        reviseTag,
+        publishNewTag: !!newTag && publishNewTag.checked,
+        rulesRevision: overrideRulesRevision,
+        manualDecidedAt: overrideTarget.manual?.decidedAt ?? null,
       }),
     });
     if (version !== runVersion) return;
@@ -601,6 +769,78 @@ async function saveFilterOverride(event) {
     overrideError.textContent = error.message;
     void pollNewsFilter(version);
   } finally {
+    save.disabled = false;
+  }
+}
+
+function showRuleEditor(view, selected) {
+  ruleEditorView = view;
+  const edits = view.exclusionRuleEdits ?? [];
+  ruleName.replaceChildren(
+    ...edits.map((edit) => {
+      const option = element(
+        "option",
+        edit.name + (edit.enabled ? "" : " · 已停用"),
+      );
+      option.value = edit.name;
+      return option;
+    }),
+  );
+  if (edits.some(({ name }) => name === selected)) ruleName.value = selected;
+  byId("exclusion-rule-fields").hidden = !edits.length;
+  byId("exclusion-rule-empty").hidden = !!edits.length;
+  byId("save-exclusion-rule").hidden = !edits.length;
+  showSelectedRule();
+}
+
+function showSelectedRule() {
+  const edit = ruleEditorView?.exclusionRuleEdits?.find(
+    ({ name }) => name === ruleName.value,
+  );
+  ruleDescription.value = edit?.description ?? "";
+  ruleEnabled.checked = edit?.enabled ?? false;
+  byId("exclusion-rule-enabled-option").hidden = !edit?.custom;
+  ruleError.textContent = "";
+}
+
+async function saveExclusionRule(event) {
+  event.preventDefault();
+  if (!ruleEditorView || ruleSaving) return;
+  const name = ruleName.value;
+  const description = ruleDescription.value.trim();
+  if (!name || !description) {
+    ruleError.textContent = "請填寫適用說明。";
+    return;
+  }
+  const save = byId("save-exclusion-rule");
+  const version = runVersion;
+  ruleSaving = true;
+  save.disabled = true;
+  try {
+    const view = await request(
+      runPath(runId) + "/news-filter/exclusion-rules",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          description,
+          enabled: ruleEnabled.checked,
+          rulesRevision: ruleEditorView.exclusionTagsRevision,
+        }),
+      },
+    );
+    if (version !== runVersion) return;
+    showRuleEditor(view, name);
+    displayNewsFilter(view, version);
+    ruleDialog.close();
+  } catch (error) {
+    if (version === runVersion) {
+      ruleError.textContent = error.message;
+      void pollNewsFilter(version);
+    }
+  } finally {
+    ruleSaving = false;
     save.disabled = false;
   }
 }
@@ -734,6 +974,7 @@ function displayNewsFilter(view, version) {
     displayNewsFilterErrors(view.errors ?? []);
   }
   filterView = view;
+  manageRules.hidden = !view.run;
   if (decisionsChanged) {
     filterDecisions = new Map(
       view.decisions.map((decision) => [filterArticleId(decision), decision]),
@@ -849,9 +1090,7 @@ function drawFilteredArticles() {
     : filterArticles;
   const list = byId("news-filter-articles");
   if (outcome === "pending" && !articles.length) {
-    list.replaceChildren(
-      element("p", "目前沒有待確認、可供人工改判的文章。", "hint"),
-    );
+    list.replaceChildren(element("p", "目前沒有待確認的文章。", "hint"));
     return;
   }
   drawArticles(list, articles, true);
@@ -1248,6 +1487,8 @@ function selectRun(id, navigation = "push") {
   clearTimeout(filterPollTimer);
   filterView = null;
   overrideDialog.close();
+  ruleDialog.close();
+  manageRules.hidden = true;
   overrideTarget = undefined;
   byId("news-filter-errors").open = false;
   displayNewsFilterErrors([]);
@@ -1310,7 +1551,32 @@ filterOutcome.addEventListener("change", drawFilteredArticles);
 byId("generate-events").addEventListener("click", generateEvents);
 overrideOutcome.addEventListener("change", () => {
   overrideTags.hidden = overrideOutcome.value !== "exclude";
+  if (overrideTags.hidden) cancelTagSuggestion();
   overrideError.textContent = "";
+});
+suggestTagButton.addEventListener("click", suggestExclusionTag);
+byId("add-manual-exclusion-tag").addEventListener(
+  "click",
+  addManualExclusionTag,
+);
+useSuggestedReason.addEventListener("click", () => {
+  if (!suggestedReason) return;
+  overrideReason.value = suggestedReason;
+  useSuggestedReason.hidden = true;
+  overrideReason.focus();
+});
+manageRules.addEventListener("click", () => {
+  if (!filterView || ruleSaving) return;
+  showRuleEditor(filterView);
+  ruleDialog.showModal();
+});
+ruleName.addEventListener("change", showSelectedRule);
+byId("exclusion-rule-form").addEventListener("submit", saveExclusionRule);
+byId("close-exclusion-rules").addEventListener("click", () => {
+  if (!ruleSaving) ruleDialog.close();
+});
+ruleDialog.addEventListener("cancel", (event) => {
+  if (ruleSaving) event.preventDefault();
 });
 overrideForm.addEventListener("submit", saveFilterOverride);
 byId("cancel-filter-override").addEventListener("click", () => {
@@ -1318,6 +1584,9 @@ byId("cancel-filter-override").addEventListener("click", () => {
 });
 overrideDialog.addEventListener("cancel", (event) => {
   if (filterActionPending) event.preventDefault();
+});
+overrideDialog.addEventListener("close", () => {
+  if (!overrideDialog.open) cancelTagSuggestion();
 });
 byId("stop-events").addEventListener("click", () => eventController?.abort());
 for (const tab of resultTabs) {
