@@ -145,11 +145,14 @@ legend {
   font-weight: 500;
 }
 
-.dates,
-.keyword-controls {
+.dates {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  margin-top: 8px;
+}
+
+.keyword-controls {
   margin-top: 8px;
 }
 
@@ -243,34 +246,42 @@ input[type="checkbox"] {
 
 .keyword-list {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  max-height: 180px;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
+  gap: 12px;
   margin-top: 10px;
-  padding: 4px;
 }
 
-.keyword-list::-webkit-scrollbar {
-  width: 12px;
+.keyword-topic {
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 
-.keyword-list::-webkit-scrollbar-track {
-  background: #eef2ee;
-  border-radius: 6px;
+.keyword-topic > summary {
+  padding: 10px;
+  cursor: pointer;
+  font-size: 0.88rem;
+  font-weight: 650;
 }
 
-.keyword-list::-webkit-scrollbar-thumb {
-  background: #687e72;
-  border: 2px solid #eef2ee;
-  border-radius: 6px;
+.keyword-topic-count {
+  float: inline-end;
+  margin-inline-start: 8px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 500;
 }
 
-@supports not selector(::-webkit-scrollbar) {
-  .keyword-list {
-    scrollbar-color: #687e72 #eef2ee;
-  }
+.keyword-topic-content {
+  padding: 0 10px 10px;
+}
+
+.keyword-topic-content .source-actions {
+  margin: 0 0 6px;
+}
+
+.keyword-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 6px;
 }
 
 .keyword-choice {

@@ -51,10 +51,22 @@
           </fieldset>
           <fieldset id="keyword-section" hidden>
             <legend>
-              媒體共用關鍵字 <span class="count" id="keyword-count"></span>
+              媒體共用關鍵字
+              <span class="count" id="keyword-count" aria-live="polite"></span>
             </legend>
+            <div
+              class="source-actions"
+              role="group"
+              aria-label="所有媒體關鍵字"
+            >
+              <button type="button" id="select-all-keywords" disabled>
+                全部勾選
+              </button>
+              <button type="button" id="clear-keywords" disabled>
+                全部清除
+              </button>
+            </div>
             <div class="keyword-controls">
-              <label>主題<select id="topic"></select></label>
               <label
                 >篩選關鍵字<input type="search" id="keyword-filter"
               /></label>
@@ -64,7 +76,6 @@
               class="keyword-list"
               role="group"
               aria-label="可選媒體共用關鍵字"
-              tabindex="0"
             ></div>
           </fieldset>
           <p id="form-message" class="form-message" role="status"></p>

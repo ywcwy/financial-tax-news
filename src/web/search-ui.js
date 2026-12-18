@@ -5,8 +5,9 @@ const historySource = byId("history-source");
 const keywordList = byId("keywords");
 const selectAllSources = byId("select-all-sources");
 const clearSources = byId("clear-sources");
+const selectAllKeywords = byId("select-all-keywords");
+const clearKeywords = byId("clear-keywords");
 const keywordFilter = byId("keyword-filter");
-const topicSelect = byId("topic");
 const draftKey = "financial-tax-news-search";
 const runPollIntervalMs = 3000;
 const runPath = (id) => "/search-runs/" + encodeURIComponent(id);
@@ -37,7 +38,12 @@ const runDate = new Intl.DateTimeFormat("zh-TW", {
   timeStyle: "short",
 });
 let options;
+let allKeywords = [];
 let selectedKeywords = new Set();
+const visibleKeywordInputs = [];
+const topicKeywordActions = [];
+const expandedKeywordTopics = new Set();
+let filteringKeywords = false;
 let runId;
 let runVersion = 0;
 let eventController;
@@ -183,34 +189,94 @@ function renderSources(draft) {
   }
 }
 
-function renderKeywords() {
+function updateKeywordActions() {
   byId("keyword-count").textContent = "已選 " + selectedKeywords.size + " 個";
-  const term = keywordFilter.value.trim().toLowerCase();
-  const keywords = new Set(
-    options.topics
-      .filter(({ id }) => !topicSelect.value || id === topicSelect.value)
-      .flatMap((topic) => topic.keywords),
+  for (const input of visibleKeywordInputs) {
+    input.checked = selectedKeywords.has(input.value);
+  }
+  selectAllKeywords.disabled = allKeywords.every((word) =>
+    selectedKeywords.has(word),
   );
-  const choices = [];
+  clearKeywords.disabled = selectedKeywords.size === 0;
+  for (const { select, clear, keywords, count } of topicKeywordActions) {
+    const selected = keywords.filter((word) =>
+      selectedKeywords.has(word),
+    ).length;
+    count.textContent = `已選 ${selected} / ${keywords.length}`;
+    select.disabled = selected === keywords.length;
+    clear.disabled = selected === 0;
+  }
+}
+
+function setKeywords(keywords, checked) {
   for (const keyword of keywords) {
-    if (!keyword.toLowerCase().includes(term)) continue;
-    const { label, input } = checkChoice(keyword, keyword, "keyword-choice");
-    input.checked = selectedKeywords.has(keyword);
-    input.addEventListener("change", () => {
-      if (input.checked) selectedKeywords.add(keyword);
-      else selectedKeywords.delete(keyword);
-      byId("keyword-count").textContent =
-        "已選 " + selectedKeywords.size + " 個";
-      saveDraft();
+    if (checked) selectedKeywords.add(keyword);
+    else selectedKeywords.delete(keyword);
+  }
+  updateKeywordActions();
+  saveDraft();
+}
+
+function renderKeywords() {
+  const term = keywordFilter.value.trim().toLowerCase();
+  const groups = [];
+  if (!filteringKeywords) {
+    expandedKeywordTopics.clear();
+    for (const { id, group } of topicKeywordActions) {
+      if (group.open) expandedKeywordTopics.add(id);
+    }
+  }
+  filteringKeywords = term.length > 0;
+  visibleKeywordInputs.length = 0;
+  topicKeywordActions.length = 0;
+  for (const topic of options.topics) {
+    const keywords = [...new Set(topic.keywords)];
+    const visible = keywords.filter((keyword) =>
+      keyword.toLowerCase().includes(term),
+    );
+    if (!visible.length) continue;
+    const group = element("details", undefined, "keyword-topic");
+    group.open = filteringKeywords || expandedKeywordTopics.has(topic.id);
+    const summary = element("summary", topic.name);
+    const count = element("span", undefined, "keyword-topic-count");
+    summary.append(count);
+    const content = element("div", undefined, "keyword-topic-content");
+    const actions = element("div", undefined, "source-actions");
+    const select = element("button", "全勾");
+    const clear = element("button", "全刪");
+    select.type = clear.type = "button";
+    select.setAttribute("aria-label", "全勾" + topic.name + "關鍵字");
+    clear.setAttribute("aria-label", "全刪" + topic.name + "關鍵字");
+    select.addEventListener("click", () => setKeywords(keywords, true));
+    clear.addEventListener("click", () => setKeywords(keywords, false));
+    topicKeywordActions.push({
+      id: topic.id,
+      group,
+      select,
+      clear,
+      keywords,
+      count,
     });
-    choices.push(label);
+    actions.append(select, clear);
+    const choices = element("div", undefined, "keyword-choices");
+    for (const keyword of visible) {
+      const { label, input } = checkChoice(keyword, keyword, "keyword-choice");
+      input.addEventListener("change", () =>
+        setKeywords([keyword], input.checked),
+      );
+      visibleKeywordInputs.push(input);
+      choices.append(label);
+    }
+    content.append(actions, choices);
+    group.append(summary, content);
+    groups.push(group);
   }
   keywordList.replaceChildren(
-    ...(choices.length
-      ? choices
+    ...(groups.length
+      ? groups
       : [element("p", "找不到符合的關鍵字。", "hint")]),
   );
-  keywordList.scrollTop = 0;
+  updateKeywordActions();
 }
 
 async function loadOptions() {
@@ -223,13 +289,11 @@ async function loadOptions() {
   form.elements.start.value = draft.start ?? taipeiToday;
   form.elements.end.value = draft.end ?? taipeiToday;
   const available = new Set(options.topics.flatMap((topic) => topic.keywords));
-  selectedKeywords = new Set(
-    (draft.keywords ?? []).filter((word) => available.has(word)),
-  );
+  allKeywords = [...available];
+  selectedKeywords = Array.isArray(draft.keywords)
+    ? new Set(draft.keywords.filter((word) => available.has(word)))
+    : new Set(available);
   renderSources(draft);
-  topicSelect.add(new Option("全部主題", ""));
-  for (const { id, name } of options.topics)
-    topicSelect.add(new Option(name, id));
   renderKeywords();
   updateSourceControls();
   byId("submit-search").disabled = false;
@@ -1277,7 +1341,10 @@ byId("result-tabs").addEventListener("keydown", (event) => {
 });
 selectAllSources.addEventListener("click", () => setSources(true));
 clearSources.addEventListener("click", () => setSources(false));
-topicSelect.addEventListener("change", renderKeywords);
+selectAllKeywords.addEventListener("click", () =>
+  setKeywords(allKeywords, true),
+);
+clearKeywords.addEventListener("click", () => setKeywords(allKeywords, false));
 keywordFilter.addEventListener("input", renderKeywords);
 byId("last-search-link").addEventListener("click", (event) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
