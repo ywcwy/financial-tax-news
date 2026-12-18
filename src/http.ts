@@ -19,6 +19,10 @@ import {
   type NewsBatchArticle,
   type NewsEmbeddings,
 } from "./news-events.ts";
+import {
+  EventRevisionError,
+  eventRevisionPlan,
+} from "./event-clustering-revisions.ts";
 
 import { publicationKey } from "./publications.ts";
 import { publicationSourceId } from "./publication-sources.ts";
@@ -114,12 +118,13 @@ type SearchRequest = {
 async function readJsonBody(
   request: IncomingMessage,
   invalidJsonMessage = "請提供有效的 JSON。",
+  maxBytes = 4096,
 ): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 4096) {
+    if (size > maxBytes) {
       request.resume();
       throw new RequestError(413, "請求內容過大。");
     }
@@ -463,7 +468,7 @@ export function createSearchServer(
       const result = await batch;
       if (signal.aborted || response.destroyed) return;
       if (runId && latestRunBatch.get(runId) === generation) {
-        runs.saveSearchEventResult(runId, result);
+        runs.eventClustering.saveAi(runId, result);
       }
       if (!streaming) return sendJson(response, 200, result);
       write({ type: "result", result });
@@ -486,6 +491,69 @@ export function createSearchServer(
         latestRunBatch.delete(runId);
       }
     }
+  }
+
+  function eventCandidates(
+    found: NonNullable<ReturnType<typeof history.getRun>>,
+  ) {
+    const { run, artifacts } = found;
+    const latestFilter = runs.newsFilter.latest(run.runId);
+    if (latestFilter && latestFilter.status !== "complete") return null;
+    let items: ReturnType<typeof filterSnapshotItems>;
+    if (latestFilter) {
+      const kept = new Set(
+        runs.newsFilter
+          .decisions(run.runId)
+          .filter(({ effectiveOutcome }) => effectiveOutcome === "keep")
+          .map(filterArticleId),
+      );
+      items = filterSnapshotItems(artifacts?.json, run.sources).filter((item) =>
+        kept.has(filterArticleId(item)),
+      );
+    } else {
+      const hits = runs.getPublicationHits(run.runId, true);
+      if (!artifacts && !hits.length) {
+        throw new RequestError(
+          run.status === "running" ? 409 : 404,
+          "這次搜尋沒有可用的輸出。",
+        );
+      }
+      const articles = resultView(
+        artifacts?.json,
+        hits,
+        run.sources,
+        true,
+      ).items;
+      items = articles
+        .filter(
+          ({ publisher, contentTags }) =>
+            publisher?.kind !== "government" || contentTags.length > 0,
+        )
+        .map((item) => ({ ...item, ...articleIdentity(item) }));
+    }
+    return items.map(
+      ({
+        source,
+        sourceId,
+        articleKey,
+        title,
+        url,
+        publicationDate,
+        description,
+        keywords,
+        contentTags,
+      }) => ({
+        sourceId,
+        articleKey,
+        sourceName: source?.name,
+        title,
+        url,
+        publicationDate,
+        description,
+        keywords,
+        contentTags,
+      }),
+    );
   }
 
   async function route(request: IncomingMessage, response: ServerResponse) {
@@ -833,6 +901,37 @@ export function createSearchServer(
       }
     }
 
+    const eventRevisionMatch = path?.match(
+      new RegExp(
+        `^/search-runs/(${runIdPattern})/news-events/revisions(/preview)?$`,
+      ),
+    );
+    if (
+      eventRevisionMatch &&
+      (request.method === "GET" || request.method === "POST")
+    ) {
+      const [, id, preview] = eventRevisionMatch;
+      const found = history.getRun(id);
+      if (!found) throw new RequestError(404, "找不到這次搜尋。");
+      if (request.method === "GET" && !preview) {
+        return sendJson(
+          response,
+          200,
+          runs.eventClustering.view(id, eventCandidates(found)),
+        );
+      }
+      if (request.method === "POST") {
+        const plan = eventRevisionPlan(
+          await readJsonBody(request, undefined, 131_072),
+        );
+        const result = preview
+          ? runs.eventClustering.preview(id, plan, eventCandidates(found))
+          : runs.eventClustering.confirm(id, plan, () =>
+              eventCandidates(found),
+            );
+        return sendJson(response, 200, result);
+      }
+    }
     const match = path?.match(
       new RegExp(
         `^/search-runs/(${runIdPattern})(?:/(search-report\\.md|search-results\\.json|results|news-events))?$`,
@@ -846,57 +945,14 @@ export function createSearchServer(
       const found = history.getRun(id);
       if (!found) throw new RequestError(404, "找不到這次搜尋。");
       if (request.method === "GET") {
-        return sendJson(response, 200, runs.getSearchEventResult(id));
+        return sendJson(response, 200, runs.eventClustering.currentResult(id));
       }
-      const { run, artifacts } = found;
-      const latestFilter = runs.newsFilter.latest(id);
-      if (latestFilter && latestFilter.status !== "complete") {
+      const { run } = found;
+      const articles = eventCandidates(found);
+      if (!articles) {
         throw new RequestError(409, "請先完成最新一輪新聞篩選，再產生事件群。");
       }
-      const hits = runs.getPublicationHits(id, true);
-      if (!artifacts && !hits.length) {
-        throw new RequestError(
-          run.status === "running" ? 409 : 404,
-          "這次搜尋沒有可用的輸出。",
-        );
-      }
-      const results = resultView(artifacts?.json, hits, run.sources, true);
-      const kept = new Set(
-        runs.newsFilter
-          .decisions(id)
-          .filter(({ effectiveOutcome }) => effectiveOutcome === "keep")
-          .map(filterArticleId),
-      );
-      const items = latestFilter
-        ? filterSnapshotItems(artifacts?.json, run.sources).filter((item) =>
-            kept.has(filterArticleId(item)),
-          )
-        : results.items.filter(
-            ({ publisher, contentTags }) =>
-              publisher?.kind !== "government" || contentTags.length > 0,
-          );
-      const articles = items.map((item) => {
-        const {
-          source,
-          title,
-          url,
-          publicationDate,
-          description,
-          keywords,
-          contentTags,
-        } = item;
-        return {
-          ...articleIdentity(item),
-          sourceName: source?.name,
-          title,
-          url,
-          publicationDate,
-          description,
-          keywords,
-          contentTags,
-        };
-      });
-      if (!articles.length && !latestFilter) {
+      if (!articles.length && !runs.newsFilter.latest(id)) {
         throw new RequestError(409, "這次搜尋沒有可分群的新聞。");
       }
       const sourceIds = new Set(articles.map(({ sourceId }) => sourceId));
@@ -969,7 +1025,11 @@ export function createSearchServer(
 
   const server = createServer((request, response) => {
     void route(request, response).catch((error) => {
-      if (error instanceof RequestError || error instanceof EvaluationError) {
+      if (
+        error instanceof RequestError ||
+        error instanceof EvaluationError ||
+        error instanceof EventRevisionError
+      ) {
         return sendJson(response, error.status, { error: error.message });
       }
       console.error(error);

@@ -47,6 +47,12 @@ let filteringKeywords = false;
 let runId;
 let runVersion = 0;
 let eventController;
+let eventVersions;
+let eventView = "current";
+let eventDraft;
+let eventRevisionRequest;
+let eventVersionRead = 0;
+let targetEventOperation;
 let hasSavedEvents = false;
 let hasLegacyEventArticles = false;
 let pollTimer;
@@ -136,6 +142,7 @@ async function request(path, init) {
   if (!response.ok) {
     const error = new Error(body.error || "無法讀取搜尋資料。");
     error.activeRunId = body.activeRunId;
+    error.status = response.status;
     throw error;
   }
   return body;
@@ -970,6 +977,18 @@ function displayNewsFilter(view, version) {
   const historyChanged =
     JSON.stringify(filterView?.previousOverrides) !==
     JSON.stringify(view.previousOverrides);
+  const scopeChanged =
+    filterView?.run?.status !== view.run?.status ||
+    JSON.stringify(
+      filterView?.decisions
+        .filter(({ effectiveOutcome }) => effectiveOutcome === "keep")
+        .map(filterArticleId),
+    ) !==
+      JSON.stringify(
+        view.decisions
+          .filter(({ effectiveOutcome }) => effectiveOutcome === "keep")
+          .map(filterArticleId),
+      );
   if (JSON.stringify(filterView?.errors) !== JSON.stringify(view.errors)) {
     displayNewsFilterErrors(view.errors ?? []);
   }
@@ -995,6 +1014,11 @@ function displayNewsFilter(view, version) {
   clearTimeout(filterPollTimer);
   if (view.run?.status === "running") {
     filterPollTimer = setTimeout(() => void pollNewsFilter(version), 800);
+  }
+  if (scopeChanged && hasSavedEvents && !eventRevisionRequest) {
+    void refreshEventVersions(version, false).catch((error) => {
+      if (version === runVersion) showEventNotice(error.message);
+    });
   }
 }
 
@@ -1175,6 +1199,7 @@ function eventArticle(article, representative) {
 function displayEventBatch(
   { groups, embeddingUsage, modelUsage, model },
   restored = false,
+  label,
 ) {
   displayModelUsage(byId("event-model-usage"), modelUsage, model);
   hasSavedEvents = true;
@@ -1182,7 +1207,7 @@ function displayEventBatch(
   const count = groups.reduce((sum, group) => sum + group.articles.length, 0);
   const status = byId("event-batch-status");
   status.textContent =
-    (restored ? "上次完成 · " : "") +
+    (label ? label + " · " : restored ? "上次完成 · " : "") +
     (count
       ? `${count} 篇新聞 · ${groups.length} 個事件`
       : "這次搜尋沒有可分群的新聞。");
@@ -1194,9 +1219,20 @@ function displayEventBatch(
     if (count) status.textContent += " · " + usage.join(" · ");
   }
   const results = byId("event-results");
+  const expanded = new Set(
+    [...results.querySelectorAll("details[open][data-event-group]")].map(
+      (details) => details.dataset.eventGroup,
+    ),
+  );
+  const editing = eventDraft?.plan.kind === "edit";
   results.replaceChildren(
-    ...groups.map(({ representative, articles }) => {
+    ...groups.map(({ id, representative, articles }) => {
       const row = eventArticle(representative, true);
+      if (editing) {
+        row.append(
+          eventArticleEdits(representative, id, articles.length, groups, true),
+        );
+      }
       const related = articles.filter(
         ({ sourceId, articleKey }) =>
           sourceId !== representative.sourceId ||
@@ -1204,15 +1240,305 @@ function displayEventBatch(
       );
       if (related.length) {
         const details = element("details", undefined, "event-members");
+        if (id) details.dataset.eventGroup = id;
+        details.open = expanded.has(id);
         details.append(element("summary", `其他報導 · ${related.length} 篇`));
         const list = element("ol");
-        list.append(...related.map((article) => eventArticle(article, false)));
+        list.append(
+          ...related.map((article) => {
+            const member = eventArticle(article, false);
+            if (editing)
+              member.append(
+                eventArticleEdits(article, id, articles.length, groups, false),
+              );
+            return member;
+          }),
+        );
         details.append(list);
         row.append(details);
+      }
+      if (editing) {
+        const merge = eventAction("合併此事件群", () =>
+          chooseEventTarget({ kind: "merge", groupId: id }, id),
+        );
+        merge.disabled = groups.length < 2;
+        row.append(merge);
       }
       return row;
     }),
   );
+}
+
+const eventVersionLabels = {
+  ai: "AI 分群",
+  edit: "人工修訂",
+  sync: "同步新聞篩選",
+  adopt: "採用 AI 結果",
+  restore: "恢復舊版本",
+};
+
+function eventAction(label, activate) {
+  const button = element("button", label);
+  button.type = "button";
+  button.addEventListener("click", activate);
+  return button;
+}
+
+function eventArticleEdits(article, groupId, size, groups, representative) {
+  const actions = element(
+    "div",
+    undefined,
+    "event-actions event-article-actions",
+  );
+  const articleId = filterArticleId(article);
+  const move = eventAction("移到另一個事件群", () =>
+    chooseEventTarget({ kind: "move", articleId }, groupId),
+  );
+  move.disabled = groups.length < 2;
+  actions.append(move);
+  if (size > 1)
+    actions.append(
+      eventAction("獨立成新事件", () =>
+        addEventEdit({ kind: "split", articleId }),
+      ),
+    );
+  if (!representative)
+    actions.append(
+      eventAction("設為代表文章", () =>
+        addEventEdit({ kind: "representative", articleId }),
+      ),
+    );
+  return actions;
+}
+
+function chooseEventTarget(operation, originId) {
+  if (!eventDraft || eventRevisionRequest) return;
+  targetEventOperation = operation;
+  byId("event-target").replaceChildren(
+    ...eventDraft.preview.groups
+      .filter(({ id }) => id !== originId)
+      .map((group) => {
+        const option = element(
+          "option",
+          group.representative.title + " · " + group.articles.length + " 篇",
+        );
+        option.value = group.id;
+        return option;
+      }),
+  );
+  byId("event-target-dialog").showModal();
+}
+
+function addEventEdit(operation) {
+  if (!eventDraft || eventDraft.plan.kind !== "edit") return;
+  void previewEventRevision({
+    ...eventDraft.plan,
+    operations: [...eventDraft.plan.operations, operation],
+  });
+}
+
+function eventRevisionPath() {
+  return runPath(runId) + "/news-events/revisions";
+}
+
+function showEventNotice(message) {
+  const notice = byId("event-revision-notice");
+  notice.textContent = message;
+  notice.hidden = !message;
+}
+
+function drawEventRevision() {
+  const revision =
+    eventView === "ai" ? eventVersions?.latestAi : eventVersions?.current;
+  if (!revision) return;
+  const label = eventDraft
+    ? "修訂預覽"
+    : revision.kind === "ai"
+      ? eventVersionLabels.ai
+      : "目前使用的人工版";
+  const result = eventDraft
+    ? { groups: eventDraft.preview.groups }
+    : revision.kind === "ai"
+      ? revision.result
+      : { groups: revision.result.groups };
+  displayEventBatch(result, true, label);
+  byId("event-revision-preview").hidden = !eventDraft;
+  if (eventDraft) {
+    byId("event-revision-changes").replaceChildren(
+      ...eventDraft.preview.changes.map((change) => element("li", change)),
+    );
+  }
+  updateEventControls();
+}
+
+function showEventVersions(versions, redraw = true) {
+  eventVersions = versions;
+  if (versions.latestAi?.id === versions.current?.id) eventView = "current";
+  const history = byId("event-revision-history");
+  history.hidden = !versions.history.some(({ kind }) => kind !== "ai");
+  byId("event-revision-history-list").replaceChildren(
+    ...versions.history.map((revision) => {
+      const active = revision.id === versions.current?.id;
+      const item = element("li");
+      const timestamp =
+        revision.createdAt && runDate.format(new Date(revision.createdAt));
+      item.append(
+        element(
+          "p",
+          [eventVersionLabels[revision.kind], timestamp, active && "目前使用"]
+            .filter(Boolean)
+            .join(" · "),
+        ),
+      );
+      if (revision.changes.length) {
+        const changes = element("ul");
+        changes.append(
+          ...revision.changes.map((change) => element("li", change)),
+        );
+        item.append(changes);
+      }
+      if (!active) {
+        const restore = eventAction("預覽恢復此版本", () =>
+          beginEventRevision("restore", revision.id),
+        );
+        restore.dataset.restoreEventVersion = revision.id;
+        item.append(restore);
+      }
+      return item;
+    }),
+  );
+  if (redraw || !eventDraft) drawEventRevision();
+  else updateEventControls();
+}
+
+async function refreshEventVersions(version, redraw = true) {
+  const read = ++eventVersionRead;
+  const versions = await request(eventRevisionPath());
+  if (version !== runVersion || read !== eventVersionRead) return;
+  showEventVersions(versions, redraw);
+}
+
+function beginEventRevision(kind, sourceVersion) {
+  if (
+    !eventVersions?.current ||
+    !eventVersions.candidateToken ||
+    eventDraft ||
+    eventRevisionRequest
+  )
+    return;
+  const expected = {
+    kind,
+    expectedVersion: eventVersions.current.id,
+    candidateToken: eventVersions.candidateToken,
+  };
+  if (kind === "edit") {
+    eventView = "current";
+    eventDraft = {
+      plan: { ...expected, operations: [] },
+      preview: { groups: eventVersions.current.result.groups, changes: [] },
+    };
+    showEventNotice("");
+    drawEventRevision();
+    return;
+  }
+  void previewEventRevision(
+    sourceVersion ? { ...expected, sourceVersion } : expected,
+  );
+}
+
+async function previewEventRevision(plan) {
+  if (eventRevisionRequest) return;
+  const version = runVersion;
+  const pending = Symbol();
+  eventRevisionRequest = pending;
+  updateEventControls();
+  showEventNotice("正在準備修訂預覽…");
+  try {
+    const preview = await request(eventRevisionPath() + "/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(plan),
+    });
+    if (version !== runVersion) return;
+    eventView = "current";
+    eventDraft = { plan, preview };
+    showEventNotice("");
+    drawEventRevision();
+  } catch (error) {
+    showEventRevisionError(error, version);
+  } finally {
+    if (eventRevisionRequest === pending) {
+      eventRevisionRequest = undefined;
+      updateEventControls();
+    }
+  }
+}
+
+async function saveEventRevision() {
+  if (!eventDraft || eventRevisionRequest) return;
+  const version = runVersion;
+  const pending = Symbol();
+  const { plan } = eventDraft;
+  eventRevisionRequest = pending;
+  ++eventVersionRead;
+  updateEventControls();
+  try {
+    const versions = await request(eventRevisionPath(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(plan),
+    });
+    if (version !== runVersion) return;
+    eventDraft = undefined;
+    showEventVersions(versions);
+    showEventNotice("已儲存分群版本。");
+    byId("event-batch-status").focus();
+  } catch (error) {
+    showEventRevisionError(error, version);
+  } finally {
+    if (eventRevisionRequest === pending) {
+      eventRevisionRequest = undefined;
+      updateEventControls();
+    }
+  }
+}
+
+function showEventRevisionError(error, version) {
+  if (version !== runVersion) return;
+  showEventNotice(error.message);
+  if (error.status === 409) {
+    void refreshEventVersions(version, false).catch(() => {});
+  }
+}
+
+function updateEventRevisionControls() {
+  const { current, latestAi, needsSync, candidateToken } = eventVersions ?? {};
+  const blocked = !!eventRevisionRequest || !!eventController;
+  const editing = blocked || !!eventDraft || !candidateToken;
+  byId("event-revision-controls").hidden = !current || !!eventDraft;
+  byId("edit-event-groups").hidden = eventView !== "current";
+  byId("edit-event-groups").disabled = editing || needsSync;
+  const compare = byId("compare-event-groups");
+  compare.hidden = !latestAi || latestAi.id === current?.id;
+  compare.disabled = blocked;
+  compare.textContent =
+    eventView === "ai" ? "回到目前使用的分群" : "查看 AI 分群";
+  byId("adopt-event-groups").hidden = eventView !== "ai" || compare.hidden;
+  byId("adopt-event-groups").disabled = editing;
+  byId("sync-event-groups").hidden = eventView !== "current" || !needsSync;
+  byId("sync-event-groups").disabled = editing;
+  byId("save-event-revision").disabled =
+    blocked ||
+    !eventDraft?.preview.changes.length ||
+    eventDraft.plan.expectedVersion !== current?.id ||
+    eventDraft.plan.candidateToken !== candidateToken;
+  byId("cancel-event-revision").disabled = blocked;
+  byId("event-scope-status").hidden =
+    !needsSync || eventView !== "current" || !!eventDraft;
+  for (const button of byId("event-revision-history-list").querySelectorAll(
+    "button",
+  ))
+    button.disabled = editing;
 }
 
 function appendEventLog(message) {
@@ -1280,7 +1606,23 @@ async function generateEvents() {
           displayModelUsage(byId("event-model-usage"), usage);
       },
     );
-    if (version === runVersion) displayEventBatch(result);
+    if (version !== runVersion) return;
+    eventView = "current";
+    showEventNotice("");
+    if (result.embeddingUsage) {
+      const { cached, generated, shared } = result.embeddingUsage;
+      appendEventLog(
+        `重用快取 ${cached} 篇 · 新產生 ${generated} 篇` +
+          (shared ? ` · 共用進行中的向量請求 ${shared} 篇` : ""),
+      );
+    }
+    await refreshEventVersions(version);
+    if (
+      version === runVersion &&
+      eventVersions?.current?.kind !== "ai" &&
+      !eventVersions?.needsSync
+    )
+      showEventNotice("新的 AI 分群已完成，可以切換查看。");
   } catch (error) {
     if (version === runVersion) {
       const message = controller.signal.aborted
@@ -1307,10 +1649,13 @@ function updateEventControls() {
   byId("event-filter-status").hidden = !unfinished;
   byId("generate-events").disabled =
     !!eventController ||
+    !!eventDraft ||
+    !!eventRevisionRequest ||
     filterActionPending ||
     !filterView ||
     unfinished ||
     (!run && !hasLegacyEventArticles);
+  updateEventRevisionControls();
 }
 
 function displayResults(run, results) {
@@ -1451,20 +1796,20 @@ async function loadRun(id, version, refreshHistory = false) {
       return;
     }
     if (run.downloads.json) {
-      const [results, savedEvents] = await Promise.all([
+      const [results, versions] = await Promise.all([
         request(runPath(id) + "/results?news-filter"),
-        request(runPath(id) + "/news-events").catch((error) => ({
+        request(runPath(id) + "/news-events/revisions").catch((error) => ({
           error: error.message,
         })),
       ]);
       if (version !== runVersion) return;
       displayResults(run, results);
       void pollNewsFilter(version);
-      if (savedEvents?.groups) {
-        displayEventBatch(savedEvents, true);
+      if (versions.current) {
+        showEventVersions(versions);
         selectResultView("events-after");
-      } else if (savedEvents?.error) {
-        byId("event-batch-status").textContent = savedEvents.error;
+      } else if (versions.error) {
+        byId("event-batch-status").textContent = versions.error;
       }
       showLastSearchNote(run);
     }
@@ -1503,6 +1848,17 @@ function selectRun(id, navigation = "push") {
   const version = ++runVersion;
   eventController?.abort();
   eventController = undefined;
+  ++eventVersionRead;
+  eventVersions = undefined;
+  eventView = "current";
+  eventDraft = undefined;
+  eventRevisionRequest = undefined;
+  byId("event-target-dialog").close();
+  byId("event-revision-preview").hidden = true;
+  byId("event-revision-history").hidden = true;
+  byId("event-revision-history").open = false;
+  byId("event-revision-history-list").replaceChildren();
+  showEventNotice("");
   hasSavedEvents = false;
   hasLegacyEventArticles = false;
   runId = id || undefined;
@@ -1589,6 +1945,42 @@ overrideDialog.addEventListener("close", () => {
   if (!overrideDialog.open) cancelTagSuggestion();
 });
 byId("stop-events").addEventListener("click", () => eventController?.abort());
+byId("edit-event-groups").addEventListener("click", () =>
+  beginEventRevision("edit"),
+);
+byId("compare-event-groups").addEventListener("click", () => {
+  eventView = eventView === "current" ? "ai" : "current";
+  showEventNotice("");
+  drawEventRevision();
+});
+byId("adopt-event-groups").addEventListener("click", () =>
+  beginEventRevision("adopt", eventVersions.latestAi.id),
+);
+byId("sync-event-groups").addEventListener("click", () =>
+  beginEventRevision("sync"),
+);
+byId("save-event-revision").addEventListener("click", saveEventRevision);
+byId("cancel-event-revision").addEventListener("click", () => {
+  if (eventRevisionRequest) return;
+  eventDraft = undefined;
+  showEventNotice("");
+  drawEventRevision();
+  const version = runVersion;
+  void refreshEventVersions(version).catch((error) => {
+    if (version === runVersion) showEventNotice(error.message);
+  });
+});
+byId("event-target-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!targetEventOperation) return;
+  const targetId = byId("event-target").value;
+  if (!targetId) return;
+  byId("event-target-dialog").close();
+  addEventEdit({ ...targetEventOperation, targetId });
+});
+byId("cancel-event-target").addEventListener("click", () =>
+  byId("event-target-dialog").close(),
+);
 for (const tab of resultTabs) {
   tab.addEventListener("click", () => selectResultView(tab.id));
 }

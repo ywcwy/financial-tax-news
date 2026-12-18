@@ -560,6 +560,31 @@ input[type="checkbox"] {
   padding-inline-start: 22px;
 }
 
+#event-revision-preview {
+  padding: 0.8rem;
+  margin-block: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+}
+
+#event-revision-preview h3 {
+  margin: 0;
+}
+
+#event-target-dialog {
+  width: min(30rem, calc(100% - 2rem));
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+}
+
+#event-target {
+  width: 100%;
+}
+
+.event-article-actions {
+  margin-block: 0.4rem;
+}
+
 .result-tags {
   display: flex;
   flex-wrap: wrap;

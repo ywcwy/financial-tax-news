@@ -253,10 +253,57 @@
                 </button>
                 <button type="button" id="stop-events" hidden>停止分群</button>
               </div>
+              <div id="event-revision-controls" class="event-actions" hidden>
+                <button id="edit-event-groups" type="button">編修分群</button>
+                <button id="compare-event-groups" type="button">
+                  查看 AI 分群
+                </button>
+                <button id="adopt-event-groups" type="button" hidden>
+                  預覽採用 AI 分群
+                </button>
+                <button id="sync-event-groups" type="button" hidden>
+                  預覽同步篩選
+                </button>
+              </div>
               <p id="event-filter-status" class="hint" role="status" hidden>
                 請先完成最新一輪新聞篩選，再產生事件群。
               </p>
-              <p id="event-batch-status" class="hint" role="status"></p>
+              <p
+                id="event-batch-status"
+                class="hint"
+                role="status"
+                tabindex="-1"
+              ></p>
+              <p
+                id="event-revision-notice"
+                class="hint"
+                role="status"
+                hidden
+              ></p>
+              <p id="event-scope-status" class="hint" role="status" hidden>
+                篩選結果已變更。請先預覽同步篩選。
+              </p>
+              <section
+                id="event-revision-preview"
+                aria-labelledby="event-revision-preview-title"
+                hidden
+              >
+                <h3 id="event-revision-preview-title">分群修訂預覽</h3>
+                <ul id="event-revision-changes"></ul>
+                <div class="event-actions">
+                  <button
+                    id="save-event-revision"
+                    type="button"
+                    class="primary"
+                    disabled
+                  >
+                    儲存修訂
+                  </button>
+                  <button id="cancel-event-revision" type="button">
+                    取消修訂
+                  </button>
+                </div>
+              </section>
               <p id="event-model-usage" class="hint model-usage" hidden></p>
               <details id="event-log" class="search-log event-log" hidden>
                 <summary>分群紀錄</summary>
@@ -267,11 +314,28 @@
                 ></pre>
               </details>
               <div id="event-results"></div>
+              <details id="event-revision-history" class="result-notes" hidden>
+                <summary>修訂歷史</summary>
+                <ol id="event-revision-history-list"></ol>
+              </details>
             </div>
           </section>
         </div>
       </section>
     </main>
+    <dialog id="event-target-dialog" aria-labelledby="event-target-title">
+      <form id="event-target-form">
+        <h2 id="event-target-title">選擇目標事件群</h2>
+        <label>
+          目標事件群
+          <select id="event-target" required></select>
+        </label>
+        <div class="event-actions">
+          <button type="submit" class="primary">加入修訂草稿</button>
+          <button id="cancel-event-target" type="button">取消</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="filter-override" aria-labelledby="filter-override-title">
       <form id="filter-override-form">
         <h2 id="filter-override-title">人工改判</h2>

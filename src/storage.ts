@@ -22,6 +22,7 @@ import type {
 } from "./search.ts";
 
 import { newsFilterStore } from "./news-filter-store.ts";
+import { eventClusteringStore } from "./event-clustering-revisions.ts";
 
 type SourceProgress = RunSource & {
   status: "pending" | "running" | ToolOutcome["status"];
@@ -192,6 +193,7 @@ export function openSearchStore(path: string) {
 
   return {
     newsFilter: newsFilterStore(db, transaction),
+    eventClustering: eventClusteringStore(db, transaction),
     createRun(
       window: SearchWindow,
       sources: RunSource[],
@@ -405,18 +407,6 @@ export function openSearchStore(path: string) {
       db.prepare(
         "INSERT INTO news_embeddings VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
       ).run(model, inputHash, JSON.stringify(vector));
-    },
-    getSearchEventResult(runId: string): unknown {
-      const row = db
-        .prepare("SELECT result FROM search_event_results WHERE run_id = ?")
-        .get(runId);
-      return row ? JSON.parse(String(row.result)) : null;
-    },
-    saveSearchEventResult(runId: string, result: unknown) {
-      db.prepare(
-        `INSERT INTO search_event_results (run_id, result) VALUES (?, ?)
-         ON CONFLICT (run_id) DO UPDATE SET result = excluded.result`,
-      ).run(runId, JSON.stringify(result));
     },
     getPublicationHits(
       runId: string,

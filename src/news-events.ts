@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import type { SearchWindow } from "./search.ts";
-import type { openSearchStore } from "./storage.ts";
 import type { SourceDefinition } from "./tools/search-tool.ts";
 
 import {
@@ -24,21 +23,43 @@ export interface NewsEmbeddings {
 export const defaultEventThreshold = 0.15;
 export class NewsEmbeddingError extends Error {}
 
-type NewsEventStore = Pick<
-  ReturnType<typeof openSearchStore>,
-  "getNewsBatch" | "getNewsEmbedding" | "saveNewsEmbedding"
->;
-export type NewsBatchArticle = ReturnType<
-  NewsEventStore["getNewsBatch"]
->[number] & {
+type NewsEventStore = {
+  getNewsBatch(
+    window: SearchWindow,
+    sources: readonly { id: string; official: boolean }[],
+  ): NewsBatchArticle[];
+  getNewsEmbedding(model: string, inputHash: string): unknown;
+  saveNewsEmbedding(model: string, inputHash: string, vector: number[]): void;
+};
+export type NewsBatchArticle = {
+  sourceId: string;
+  articleKey: string;
+  title: string;
+  url: string;
+  publicationDate: string;
+  description?: string;
+  contentTags: string[];
   keywords?: string[];
   sourceName?: string;
 };
-type Article = Omit<NewsBatchArticle, "description"> & {
+export type EventArticle = Omit<NewsBatchArticle, "description"> & {
   lead?: string;
   titleOnly: boolean;
 };
-type EmbeddedArticle = { article: Article; vector: number[] };
+export type EventGroup = {
+  representative: EventArticle;
+  articles: EventArticle[];
+};
+export type NewsEventResult = {
+  model: string;
+  window: SearchWindow;
+  sourceIds: string[];
+  threshold: number;
+  embeddingUsage: { cached: number; generated: number; shared: number };
+  modelUsage: ModelUsage;
+  groups: EventGroup[];
+};
+type EmbeddedArticle = { article: EventArticle; vector: number[] };
 
 export function normalizeNewsVector(vector: unknown, dimensions?: number) {
   if (
@@ -381,6 +402,6 @@ export function newsEventBatch(
       embeddingUsage,
       modelUsage,
       groups,
-    };
+    } satisfies NewsEventResult;
   };
 }

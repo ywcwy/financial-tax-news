@@ -585,6 +585,258 @@ test(
   },
 );
 
+test("previews event edits and preserves the saved manual version across reruns", async (t) => {
+  const { runId, serve } = await fixture(t, [
+    "事件甲",
+    "事件甲另一篇",
+    "事件乙",
+    "稍後保留",
+  ]);
+  const options: Parameters<typeof createSearchServer>[2] = {
+    async newsClassifier({ title }) {
+      return {
+        outcome: title === "稍後保留" ? "exclude" : "keep",
+        reason: "先完成初步篩選。",
+      };
+    },
+    embeddings: {
+      model: "offline-event-edit",
+      async embed(text) {
+        return text.includes("事件乙") ? [0, 1] : [1, 0];
+      },
+    },
+  };
+  let service = await serve(options);
+  const revisions = async (action = "", body?: unknown, status = 200) => {
+    const response = await fetch(
+      service.base +
+        "/search-runs/" +
+        runId +
+        "/news-events/revisions" +
+        action,
+      {
+        method: body === undefined ? "GET" : "POST",
+        body: body === undefined ? undefined : JSON.stringify(body),
+      },
+    );
+    assert.equal(response.status, status);
+    return response.json();
+  };
+  try {
+    await service.request(runId, "start");
+    await service.until("complete");
+    await service.events("POST");
+    const initial = await revisions();
+    const [first, second] = initial.current.result.groups;
+    assert.equal(first.articles.length, 2);
+    const plan = {
+      kind: "edit",
+      expectedVersion: initial.current.id,
+      candidateToken: initial.candidateToken,
+      operations: [{ kind: "merge", groupId: first.id, targetId: second.id }],
+    };
+    await revisions(
+      "/preview",
+      {
+        ...plan,
+        operations: [{ kind: "merge", groupId: first.id, targetId: first.id }],
+      },
+      400,
+    );
+    const preview = await revisions("/preview", plan);
+    assert.equal(preview.groups.length, 1);
+    assert.equal(preview.groups[0].representative.title, "事件乙");
+    assert.equal((await service.events("GET")).groups.length, 2);
+    const saved = await revisions("", plan);
+    assert.equal((await service.events("GET")).groups.length, 1);
+    await revisions("", plan, 409);
+    assert.equal((await service.events("POST")).groups.length, 2);
+    const rerun = await revisions();
+    assert.equal(rerun.current.id, saved.current.id);
+    assert.notEqual(rerun.latestAi.id, initial.current.id);
+    assert.equal(rerun.latestAi.result.groups.length, 2);
+    const merged = rerun.current.result.groups[0];
+    const articleKey = ({
+      sourceId,
+      articleKey,
+    }: {
+      sourceId: string;
+      articleKey: string;
+    }) => JSON.stringify([sourceId, articleKey]);
+    const splitPlan = {
+      kind: "edit",
+      expectedVersion: rerun.current.id,
+      candidateToken: rerun.candidateToken,
+      operations: [
+        { kind: "split", articleId: articleKey(merged.representative) },
+      ],
+    };
+    const split = await revisions("/preview", splitPlan);
+    assert.equal(split.groups[0].articles.length, 2);
+    assert.notEqual(split.groups[0].representative.title, "事件乙");
+    assert.equal(split.groups[1].representative.title, "事件乙");
+    const moved = await revisions("/preview", {
+      ...splitPlan,
+      operations: [
+        ...splitPlan.operations,
+        {
+          kind: "move",
+          articleId: articleKey(split.groups[0].articles[0]),
+          targetId: split.groups[1].id,
+        },
+        {
+          kind: "representative",
+          articleId: articleKey(split.groups[0].articles[0]),
+        },
+      ],
+    });
+    assert.equal(
+      moved.groups[1].representative.title,
+      split.groups[0].articles[0].title,
+    );
+
+    const classifyRunId = (await service.request()).run.id;
+    await service.request(runId, "override", 200, {
+      sourceId: "media",
+      articleKey: origin + "/2",
+      filterRunId: classifyRunId,
+      outcome: "exclude",
+      reason: "不再納入事件清單。",
+      tags: ["市場行情與投資"],
+    });
+    await service.request(runId, "override", 200, {
+      sourceId: "government",
+      articleKey: origin + "/3",
+      filterRunId: classifyRunId,
+      outcome: "keep",
+      reason: "補查後保留。",
+      tags: [],
+    });
+    await revisions("", splitPlan, 409);
+    const beforeSync = await revisions();
+    assert.equal(beforeSync.needsSync, true);
+    assert.equal(beforeSync.current.id, saved.current.id);
+    const sync = {
+      kind: "sync",
+      expectedVersion: beforeSync.current.id,
+      candidateToken: beforeSync.candidateToken,
+    };
+    const syncPreview = await revisions("/preview", sync);
+    assert.deepEqual(syncPreview.removed, ["事件乙"]);
+    assert.deepEqual(syncPreview.added, ["稍後保留"]);
+    assert.deepEqual(
+      syncPreview.groups.map((group: typeof merged) => group.articles.length),
+      [2, 1],
+    );
+    const synced = await revisions("", sync);
+    assert.equal(synced.needsSync, false);
+    const restore = {
+      ...sync,
+      kind: "restore",
+      expectedVersion: synced.current.id,
+      sourceVersion: initial.current.id,
+    };
+    const restoring = await revisions("/preview", restore);
+    assert.deepEqual(restoring.removed, ["事件乙"]);
+    const restored = await revisions("", restore);
+    assert.notEqual(restored.current.id, initial.current.id);
+    assert.ok(
+      restored.history.some(
+        ({ id }: { id: string }) => id === synced.current.id,
+      ),
+    );
+    const adopt = {
+      ...restore,
+      kind: "adopt",
+      expectedVersion: restored.current.id,
+      sourceVersion: rerun.latestAi.id,
+    };
+    const adopted = await revisions("", adopt);
+    assert.equal(adopted.current.kind, "adopt");
+    assert.ok(
+      adopted.history.some(
+        ({ id }: { id: string }) => id === restored.current.id,
+      ),
+    );
+    await service.close();
+    service = await serve(options);
+    assert.deepEqual(await revisions(), adopted);
+  } finally {
+    await service.close();
+  }
+});
+
+test(
+  "edits, compares and restores groups from the event browser",
+  { timeout: 30_000, skip: !process.env.RUN_BROWSER_TESTS },
+  async (t) => {
+    const { runId, serve } = await fixture(t, ["財政部甲", "金管會乙"]);
+    const service = await serve({
+      async newsClassifier() {
+        return { outcome: "keep", reason: "相關。" };
+      },
+      embeddings: {
+        model: "offline-browser-event-edit",
+        async embed(input) {
+          return input.includes("財政部甲") ? [1, 0] : [0, 1];
+        },
+      },
+    });
+    try {
+      await service.request(runId, "start");
+      await service.until("complete");
+      await service.events("POST");
+      const browser = await chromium.launch();
+      try {
+        const page = await browser.newPage();
+        await page.goto(service.base + "/?run=" + runId);
+        await page.getByRole("button", { name: "編修分群" }).click();
+        await page
+          .locator("#event-results > article")
+          .filter({
+            has: page.getByRole("heading", { name: "財政部甲" }),
+          })
+          .getByRole("button", { name: "移到另一個事件群" })
+          .click();
+        await page.getByRole("button", { name: "加入修訂草稿" }).click();
+        await page
+          .getByText("「財政部甲」移到「金管會乙」", { exact: true })
+          .waitFor();
+        assert.equal((await service.events("GET")).groups.length, 2);
+        await page.getByRole("button", { name: "儲存修訂" }).click();
+        await page
+          .getByText(/目前使用的人工版 · 2 篇新聞 · 1 個事件/)
+          .waitFor();
+        await page.reload();
+        await page
+          .getByText(/目前使用的人工版 · 2 篇新聞 · 1 個事件/)
+          .waitFor();
+        await page.getByRole("button", { name: "重新分群" }).click();
+        await page.getByText("新的 AI 分群已完成，可以切換查看。").waitFor();
+        await page
+          .getByRole("button", { name: "查看 AI 分群", exact: true })
+          .click();
+        await page.getByText(/AI 分群 · 2 篇新聞 · 2 個事件/).waitFor();
+        await page.getByText("修訂歷史", { exact: true }).click();
+        await page
+          .locator("#event-revision-history-list > li")
+          .last()
+          .getByRole("button", { name: "預覽恢復此版本" })
+          .click();
+        await page.getByText("恢復先前的分群版本", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "儲存修訂" }).click();
+        await page
+          .getByText(/目前使用的人工版 · 2 篇新聞 · 2 個事件/)
+          .waitFor();
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await service.close();
+    }
+  },
+);
+
 test(
   "recommends tags for completed searches and applies only confirmed rule changes",
   { timeout: 15_000 },
