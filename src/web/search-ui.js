@@ -52,6 +52,7 @@ let eventView = "current";
 let eventDraft;
 let eventRevisionRequest;
 let eventVersionRead = 0;
+let eventScopeRefreshPending = false;
 let targetEventOperation;
 let hasSavedEvents = false;
 let hasLegacyEventArticles = false;
@@ -1015,10 +1016,9 @@ function displayNewsFilter(view, version) {
   if (view.run?.status === "running") {
     filterPollTimer = setTimeout(() => void pollNewsFilter(version), 800);
   }
-  if (scopeChanged && hasSavedEvents && !eventRevisionRequest) {
-    void refreshEventVersions(version, false).catch((error) => {
-      if (version === runVersion) showEventNotice(error.message);
-    });
+  if (scopeChanged && hasSavedEvents) {
+    if (eventRevisionRequest) eventScopeRefreshPending = true;
+    else refreshEventScope(version);
   }
 }
 
@@ -1364,8 +1364,17 @@ function drawEventRevision() {
   displayEventBatch(result, true, label);
   byId("event-revision-preview").hidden = !eventDraft;
   if (eventDraft) {
+    const links = [...(eventDraft.preview.scopeChanges ?? [])];
     byId("event-revision-changes").replaceChildren(
-      ...eventDraft.preview.changes.map((change) => element("li", change)),
+      ...eventDraft.preview.changes.map((change) => {
+        const index = links.findIndex(({ label }) => label === change);
+        const item = element("li");
+        if (index !== -1) {
+          const [link] = links.splice(index, 1);
+          item.append(trustedLink(link.url, change));
+        } else item.textContent = change;
+        return item;
+      }),
     );
   }
   updateEventControls();
@@ -1418,6 +1427,20 @@ async function refreshEventVersions(version, redraw = true) {
   showEventVersions(versions, redraw);
 }
 
+function refreshEventScope(version) {
+  eventScopeRefreshPending = false;
+  void refreshEventVersions(version, false).catch((error) => {
+    if (version === runVersion) showEventNotice(error.message);
+  });
+}
+
+function finishEventRevisionRequest(pending, version) {
+  if (eventRevisionRequest !== pending) return;
+  eventRevisionRequest = undefined;
+  if (eventScopeRefreshPending) refreshEventScope(version);
+  updateEventControls();
+}
+
 function beginEventRevision(kind, sourceVersion) {
   if (
     !eventVersions?.current ||
@@ -1467,10 +1490,7 @@ async function previewEventRevision(plan) {
   } catch (error) {
     showEventRevisionError(error, version);
   } finally {
-    if (eventRevisionRequest === pending) {
-      eventRevisionRequest = undefined;
-      updateEventControls();
-    }
+    finishEventRevisionRequest(pending, version);
   }
 }
 
@@ -1496,10 +1516,7 @@ async function saveEventRevision() {
   } catch (error) {
     showEventRevisionError(error, version);
   } finally {
-    if (eventRevisionRequest === pending) {
-      eventRevisionRequest = undefined;
-      updateEventControls();
-    }
+    finishEventRevisionRequest(pending, version);
   }
 }
 
@@ -1853,6 +1870,7 @@ function selectRun(id, navigation = "push") {
   eventView = "current";
   eventDraft = undefined;
   eventRevisionRequest = undefined;
+  eventScopeRefreshPending = false;
   byId("event-target-dialog").close();
   byId("event-revision-preview").hidden = true;
   byId("event-revision-history").hidden = true;

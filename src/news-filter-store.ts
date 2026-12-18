@@ -127,6 +127,11 @@ export function newsFilterStore(
       revision INTEGER NOT NULL,
       edits TEXT NOT NULL CHECK (json_type(edits) = 'array')
     );
+    CREATE TABLE IF NOT EXISTS news_filter_previous_keeps (
+      search_run_id TEXT PRIMARY KEY,
+      filter_run_id TEXT NOT NULL REFERENCES news_filter_runs(id),
+      article_ids TEXT NOT NULL CHECK (json_type(article_ids) = 'array')
+    );
     CREATE TABLE IF NOT EXISTS news_filter_override_history (
       id INTEGER PRIMARY KEY,
       search_run_id TEXT NOT NULL,
@@ -319,6 +324,18 @@ export function newsFilterStore(
     return true;
   }
 
+  function effectiveKeeps(searchRunId: string, filterRunId: string) {
+    return new Set(
+      decisions(searchRunId)
+        .filter(
+          (item) =>
+            item.filterRunId === filterRunId &&
+            item.effectiveOutcome === "keep",
+        )
+        .map(filterArticleId),
+    );
+  }
+
   return {
     latest,
     decisions,
@@ -335,15 +352,20 @@ export function newsFilterStore(
         const run = latest(searchRunId);
         if (run?.status !== "complete" || run.id !== expectedFilterRunId)
           return;
-        return new Set(
-          decisions(searchRunId)
-            .filter(
-              ({ filterRunId, effectiveOutcome }) =>
-                filterRunId === run.id && effectiveOutcome === "keep",
-            )
-            .map(filterArticleId),
-        );
+        return effectiveKeeps(searchRunId, run.id);
       });
+    },
+    latestCompletedKeeps(searchRunId: string) {
+      const run = latest(searchRunId);
+      if (run?.status === "complete")
+        return effectiveKeeps(searchRunId, run.id);
+      const saved = db
+        .prepare(
+          "SELECT article_ids FROM news_filter_previous_keeps WHERE search_run_id = ?",
+        )
+        .get(searchRunId);
+      if (saved)
+        return new Set(JSON.parse(String(saved.article_ids)) as string[]);
     },
     previousOverrides(searchRunId: string) {
       return db
@@ -448,6 +470,25 @@ export function newsFilterStore(
               manualDecidedAt ?? null,
             ).changes !== 0;
         if (!saved) return "decision_changed";
+        const previous = db
+          .prepare(
+            `
+          SELECT article_ids FROM news_filter_previous_keeps
+          WHERE search_run_id = ? AND filter_run_id = ?
+        `,
+          )
+          .get(searchRunId, filterRunId);
+        if (previous) {
+          const ids = new Set(
+            JSON.parse(String(previous.article_ids)) as string[],
+          );
+          const articleId = filterArticleId({ sourceId, articleKey });
+          if (outcome === "keep") ids.add(articleId);
+          else ids.delete(articleId);
+          db.prepare(
+            "UPDATE news_filter_previous_keeps SET article_ids = ? WHERE search_run_id = ?",
+          ).run(JSON.stringify([...ids]), searchRunId);
+        }
         if (edit) saveRuleEdit(base, edit, revision);
         return "saved";
       });
@@ -472,6 +513,19 @@ export function newsFilterStore(
           return { ...previous, status: "running" as const, stopReason: null };
         }
         if (action === "start" && previous) return;
+        if (previous?.status === "complete") {
+          db.prepare(
+            `
+            INSERT INTO news_filter_previous_keeps (search_run_id, filter_run_id, article_ids)
+            VALUES (?, ?, ?) ON CONFLICT (search_run_id) DO UPDATE SET
+              filter_run_id = excluded.filter_run_id, article_ids = excluded.article_ids
+          `,
+          ).run(
+            searchRunId,
+            previous.id,
+            JSON.stringify([...effectiveKeeps(searchRunId, previous.id)]),
+          );
+        }
         const { rules } = ruleSettings(base);
         const id = randomUUID();
         db.prepare(

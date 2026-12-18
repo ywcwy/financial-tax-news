@@ -495,18 +495,16 @@ export function createSearchServer(
 
   function eventCandidates(
     found: NonNullable<ReturnType<typeof history.getRun>>,
+    forGeneration = false,
   ) {
     const { run, artifacts } = found;
     const latestFilter = runs.newsFilter.latest(run.runId);
-    if (latestFilter && latestFilter.status !== "complete") return null;
+    if (forGeneration && latestFilter && latestFilter.status !== "complete")
+      return null;
     let items: ReturnType<typeof filterSnapshotItems>;
     if (latestFilter) {
-      const kept = new Set(
-        runs.newsFilter
-          .decisions(run.runId)
-          .filter(({ effectiveOutcome }) => effectiveOutcome === "keep")
-          .map(filterArticleId),
-      );
+      const kept = runs.newsFilter.latestCompletedKeeps(run.runId);
+      if (!kept) return null;
       items = filterSnapshotItems(artifacts?.json, run.sources).filter((item) =>
         kept.has(filterArticleId(item)),
       );
@@ -948,7 +946,7 @@ export function createSearchServer(
         return sendJson(response, 200, runs.eventClustering.currentResult(id));
       }
       const { run } = found;
-      const articles = eventCandidates(found);
+      const articles = eventCandidates(found, true);
       if (!articles) {
         throw new RequestError(409, "請先完成最新一輪新聞篩選，再產生事件群。");
       }

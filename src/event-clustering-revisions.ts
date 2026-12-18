@@ -124,15 +124,30 @@ function reconcile(source: Revision, candidates: NewsBatchArticle[]) {
     candidates.map((article) => [filterArticleId(article), article]),
   );
   const removed: string[] = [];
+  const scopeChanges: { label: string; url: string }[] = [];
   const groups = source.result.groups.flatMap((group) => {
     const articles = group.articles.filter((article) => {
       if (eligible.delete(filterArticleId(article))) return true;
       removed.push(article.title);
+      scopeChanges.push({
+        label: `移除「${article.title}」`,
+        url: article.url,
+      });
       return false;
     });
     if (!articles.length) return [];
     const updated = { ...group };
     keepRepresentative(updated, articles);
+    if (
+      updated.representative !== group.representative &&
+      filterArticleId(updated.representative) !==
+        filterArticleId(group.representative)
+    ) {
+      scopeChanges.push({
+        label: `代表文章由「${group.representative.title}」改為「${updated.representative.title}」`,
+        url: updated.representative.url,
+      });
+    }
     return [updated];
   });
   const added: string[] = [];
@@ -145,8 +160,33 @@ function reconcile(source: Revision, candidates: NewsBatchArticle[]) {
       articles: [member],
     });
     added.push(member.title);
+    scopeChanges.push({
+      label: `新增單篇事件「${member.title}」`,
+      url: member.url,
+    });
   }
-  return { groups, added, removed };
+  return { groups, added, removed, scopeChanges };
+}
+
+function changedAssignments(current: Group[], next: Group[]) {
+  const membership = (group: Group) =>
+    JSON.stringify(group.articles.map(filterArticleId).sort());
+  const previous = new Map(current.map((group) => [membership(group), group]));
+  return next.flatMap((group) => {
+    const old = previous.get(membership(group));
+    if (!old) {
+      const titles = group.articles
+        .map(({ title }) => `「${title}」`)
+        .join("、");
+      return [`事件群「${group.representative.title}」包含 ${titles}`];
+    }
+    return filterArticleId(old.representative) ===
+      filterArticleId(group.representative)
+      ? []
+      : [
+          `代表文章由「${old.representative.title}」改為「${group.representative.title}」`,
+        ];
+  });
 }
 
 function applyEventEdits(
@@ -243,7 +283,10 @@ export function eventClusteringStore(
     const result = JSON.parse(String(row.result)) as Result;
     result.groups = result.groups.map((group, index) => ({
       ...group,
-      id: group.id ?? "group-" + index,
+      id:
+        group.id && !/^group-\d+$/.test(group.id)
+          ? group.id
+          : "group-" + digest([row.id, index]),
     }));
     return { ...summary(row), result };
   }
@@ -344,11 +387,11 @@ export function eventClusteringStore(
         return invalidOperation();
       source = historical;
     }
-    const { groups, added, removed } = reconcile(source, articles);
-    const changes = [
-      ...removed.map((title) => `移除「${title}」`),
-      ...added.map((title) => `新增單篇事件「${title}」`),
-    ];
+    const { groups, added, removed, scopeChanges } = reconcile(
+      source,
+      articles,
+    );
+    const changes = scopeChanges.map(({ label }) => label);
     if (plan.kind === "edit") {
       if (added.length || removed.length) {
         throw new EventRevisionError(409, "請先同步最新的新聞篩選結果。");
@@ -357,7 +400,11 @@ export function eventClusteringStore(
     }
     if (plan.kind === "adopt") changes.unshift("採用 AI 分群");
     if (plan.kind === "restore") changes.unshift("恢復先前的分群版本");
-    return { groups, added, removed, changes, source };
+    if (plan.kind === "adopt" || plan.kind === "restore") {
+      if (source.createdAt) changes.push(`來源版本 · ${source.createdAt}`);
+      changes.push(...changedAssignments(current.result.groups, groups));
+    }
+    return { groups, added, removed, changes, source, scopeChanges };
   }
 
   return {
@@ -393,7 +440,17 @@ export function eventClusteringStore(
         save(
           runId,
           plan.kind,
-          { ...source.result, groups } satisfies Result,
+          {
+            ...source.result,
+            groups,
+            sourceIds: [
+              ...new Set(
+                groups.flatMap(({ articles }) =>
+                  articles.map(({ sourceId }) => sourceId),
+                ),
+              ),
+            ],
+          } satisfies Result,
           changes,
         );
         return view(runId, articles);

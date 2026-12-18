@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { chromium } from "playwright";
@@ -586,14 +587,24 @@ test(
 );
 
 test("previews event edits and preserves the saved manual version across reruns", async (t) => {
-  const { runId, serve } = await fixture(t, [
+  const { runId, otherId, serve } = await fixture(t, [
     "事件甲",
     "事件甲另一篇",
     "事件乙",
     "稍後保留",
   ]);
+  let pauseFilter = false;
+  const filteringStarted = deferred<void>();
   const options: Parameters<typeof createSearchServer>[2] = {
-    async newsClassifier({ title }) {
+    async newsClassifier({ title }, _rules, signal) {
+      if (pauseFilter) {
+        filteringStarted.resolve();
+        await new Promise<void>((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          }),
+        );
+      }
       return {
         outcome: title === "稍後保留" ? "exclude" : "keep",
         reason: "先完成初步篩選。",
@@ -635,6 +646,27 @@ test("previews event edits and preserves the saved manual version across reruns"
       candidateToken: initial.candidateToken,
       operations: [{ kind: "merge", groupId: first.id, targetId: second.id }],
     };
+    await service.request(otherId, "start");
+    while ((await service.request(otherId)).run.status !== "complete")
+      await setTimeout(10);
+    const otherEvents =
+      service.base + "/search-runs/" + otherId + "/news-events";
+    await (await fetch(otherEvents, { method: "POST" })).json();
+    const unrelated = await (await fetch(otherEvents + "/revisions")).json();
+    await revisions(
+      "/preview",
+      {
+        ...plan,
+        operations: [
+          {
+            kind: "merge",
+            groupId: unrelated.current.result.groups[0].id,
+            targetId: second.id,
+          },
+        ],
+      },
+      400,
+    );
     await revisions(
       "/preview",
       {
@@ -724,12 +756,27 @@ test("previews event edits and preserves the saved manual version across reruns"
     const syncPreview = await revisions("/preview", sync);
     assert.deepEqual(syncPreview.removed, ["事件乙"]);
     assert.deepEqual(syncPreview.added, ["稍後保留"]);
+    assert.ok(
+      syncPreview.scopeChanges.some(
+        ({ label, url }: { label: string; url: string }) =>
+          label === "移除「事件乙」" && url === origin + "/2",
+      ),
+    );
+    assert.ok(
+      syncPreview.changes.some((change: string) =>
+        change.startsWith("代表文章由「事件乙」"),
+      ),
+    );
     assert.deepEqual(
       syncPreview.groups.map((group: typeof merged) => group.articles.length),
       [2, 1],
     );
     const synced = await revisions("", sync);
     assert.equal(synced.needsSync, false);
+    pauseFilter = true;
+    await service.request(runId, "rerun");
+    await filteringStarted.promise;
+    assert.equal((await revisions()).candidateToken, synced.candidateToken);
     const restore = {
       ...sync,
       kind: "restore",
@@ -758,9 +805,107 @@ test("previews event edits and preserves the saved manual version across reruns"
         ({ id }: { id: string }) => id === restored.current.id,
       ),
     );
+    await service.request(runId, "stop");
     await service.close();
     service = await serve(options);
     assert.deepEqual(await revisions(), adopted);
+
+    pauseFilter = false;
+    await service.request(runId, "rerun");
+    await service.until("complete");
+    await service.close();
+    let failEmbedding = true;
+    const startedEmbedding = deferred<void>();
+    service = await serve({
+      ...options,
+      embeddings: {
+        model: "offline-event-edit-failure",
+        async embed(_, signal) {
+          if (failEmbedding) throw new Error("Offline embedding failure.");
+          startedEmbedding.resolve();
+          return new Promise((_, reject) =>
+            signal?.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+            }),
+          );
+        },
+      },
+    });
+    await service.events("POST", 502);
+    assert.equal((await revisions()).current.id, adopted.current.id);
+    failEmbedding = false;
+    const controller = new AbortController();
+    const cancelled = fetch(
+      service.base + "/search-runs/" + runId + "/news-events",
+      {
+        method: "POST",
+        signal: controller.signal,
+      },
+    );
+    void cancelled.catch(() => {});
+    await startedEmbedding.promise;
+    controller.abort();
+    await assert.rejects(cancelled, { name: "AbortError" });
+    assert.equal((await revisions()).current.id, adopted.current.id);
+  } finally {
+    await service.close();
+  }
+});
+
+test("opens a saved event result from before revision history", async (t) => {
+  const { runId, serve, directory } = await fixture(t, ["舊版事件"]);
+  const article = {
+    sourceId: "media",
+    articleKey: origin + "/0",
+    title: "舊版事件",
+    url: origin + "/0",
+    publicationDate: window.start,
+    contentTags: [],
+    titleOnly: true,
+  };
+  const legacy = {
+    model: "legacy",
+    sourceIds: ["media"],
+    window,
+    threshold: 0.15,
+    groups: [{ representative: article, articles: [article] }],
+  };
+  const database = new DatabaseSync(join(directory, "search.sqlite"));
+  try {
+    database
+      .prepare(
+        "INSERT INTO search_event_results (run_id, result) VALUES (?, ?)",
+      )
+      .run(runId, JSON.stringify(legacy));
+  } finally {
+    database.close();
+  }
+  let service = await serve({});
+  const path = "/search-runs/" + runId + "/news-events/revisions";
+  try {
+    assert.deepEqual(await service.events("GET"), legacy);
+    const view = await (await fetch(service.base + path)).json();
+    assert.equal(view.history.length, 1);
+    const response = await fetch(service.base + path, {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "edit",
+        expectedVersion: view.current.id,
+        candidateToken: view.candidateToken,
+        operations: [
+          {
+            kind: "representative",
+            articleId: JSON.stringify(["media", article.articleKey]),
+          },
+        ],
+      }),
+    });
+    assert.equal(response.status, 200);
+    const saved = await response.json();
+    await service.close();
+    service = await serve({});
+    assert.deepEqual(await (await fetch(service.base + path)).json(), saved);
+    assert.equal(saved.history.length, 2);
   } finally {
     await service.close();
   }
@@ -784,7 +929,7 @@ test(
     });
     try {
       await service.request(runId, "start");
-      await service.until("complete");
+      const filter = await service.until("complete");
       await service.events("POST");
       const browser = await chromium.launch();
       try {
@@ -802,11 +947,20 @@ test(
         await page
           .getByText("「財政部甲」移到「金管會乙」", { exact: true })
           .waitFor();
+        await page.getByText("其他報導 · 1 篇", { exact: true }).click();
+        await page.getByRole("button", { name: "設為代表文章" }).click();
+        await page
+          .getByText("指定「財政部甲」為代表文章", { exact: true })
+          .waitFor();
         assert.equal((await service.events("GET")).groups.length, 2);
         await page.getByRole("button", { name: "儲存修訂" }).click();
         await page
           .getByText(/目前使用的人工版 · 2 篇新聞 · 1 個事件/)
           .waitFor();
+        assert.equal(
+          (await service.events("GET")).groups[0].representative.title,
+          "財政部甲",
+        );
         await page.reload();
         await page
           .getByText(/目前使用的人工版 · 2 篇新聞 · 1 個事件/)
@@ -828,6 +982,21 @@ test(
         await page
           .getByText(/目前使用的人工版 · 2 篇新聞 · 2 個事件/)
           .waitFor();
+        await service.request(runId, "override", 200, {
+          sourceId: "media",
+          articleKey: origin + "/0",
+          filterRunId: filter.run.id,
+          outcome: "exclude",
+          reason: "此篇排除。",
+          tags: ["市場行情與投資"],
+        });
+        await page.reload();
+        await page.getByRole("button", { name: "預覽同步篩選" }).click();
+        const removed = page.getByRole("link", {
+          name: "移除「財政部甲」",
+          exact: true,
+        });
+        assert.equal(await removed.getAttribute("href"), origin + "/0");
       } finally {
         await browser.close();
       }
