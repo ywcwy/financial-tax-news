@@ -37,8 +37,11 @@ async function openSearchForm(draft: string | null) {
     elements.set(id, element);
     return element;
   }
-  const appendFilterDecision = runInNewContext(
-    script + "\nappendFilterDecision;",
+  const { appendFilterDecision, showFilterStatus } = runInNewContext(
+    script +
+      `\n({ appendFilterDecision, showFilterStatus: (status) =>
+        displayNewsFilter({ run: { status, total: 1, completed: 0 }, decisions: [] }, runVersion)
+      });`,
     {
       document: { getElementById, createElement: () => new Element() },
       fetch: (path: string) =>
@@ -70,20 +73,25 @@ async function openSearchForm(draft: string | null) {
       },
       URLSearchParams,
       window: new EventTarget(),
+      setTimeout: () => 0,
+      clearTimeout: () => {},
     },
-  ) as (
-    row: Element,
-    article: { articleKey: string; sourceId: string },
-    decision:
-      | {
-          outcome: string;
-          reason: string;
-          tags: string[];
-          evidence: string[];
-          ruleVersion: string;
-        }
-      | undefined,
-  ) => void;
+  ) as {
+    appendFilterDecision: (
+      row: Element,
+      article: { articleKey: string; sourceId: string },
+      decision:
+        | {
+            outcome: string;
+            reason: string;
+            tags: string[];
+            evidence: string[];
+            ruleVersion: string;
+          }
+        | undefined,
+    ) => void;
+    showFilterStatus: (status: string) => void;
+  };
   await setImmediate();
   function choices(element: Element): Element[] {
     return element.type === "checkbox"
@@ -98,6 +106,7 @@ async function openSearchForm(draft: string | null) {
       return getElementById("keywords").children;
     },
     element: getElementById,
+    showFilterStatus,
     savedDraft: () => draft,
     renderDecision: (outcome?: string) => {
       const row = new Element();
@@ -118,6 +127,27 @@ async function openSearchForm(draft: string | null) {
     },
   };
 }
+
+test("shows filtering in an empty outcome list until the run finishes", async () => {
+  const form = await openSearchForm(null);
+  const outcome = form.element("news-filter-outcome");
+  const list = form.element("news-filter-articles");
+  outcome.value = "keep";
+  outcome.dispatchEvent(new Event("change"));
+  assert.equal(list.children[0].textContent, "沒有符合的搜尋結果。");
+
+  form.showFilterStatus("running");
+  assert.equal(list.children[0].textContent, "篩選中…");
+  outcome.value = "pending";
+  outcome.dispatchEvent(new Event("change"));
+  assert.equal(list.children[0].textContent, "篩選中…");
+
+  form.showFilterStatus("complete");
+  assert.equal(list.children[0].textContent, "目前沒有待確認的文章。");
+  outcome.value = "keep";
+  outcome.dispatchEvent(new Event("change"));
+  assert.equal(list.children[0].textContent, "沒有符合的搜尋結果。");
+});
 
 function checked({ choices }: Awaited<ReturnType<typeof openSearchForm>>) {
   return [

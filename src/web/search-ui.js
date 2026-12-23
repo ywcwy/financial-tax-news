@@ -978,8 +978,9 @@ function displayNewsFilter(view, version) {
   const historyChanged =
     JSON.stringify(filterView?.previousOverrides) !==
     JSON.stringify(view.previousOverrides);
+  const statusChanged = filterView?.run?.status !== view.run?.status;
   const scopeChanged =
-    filterView?.run?.status !== view.run?.status ||
+    statusChanged ||
     JSON.stringify(
       filterView?.decisions
         .filter(({ effectiveOutcome }) => effectiveOutcome === "keep")
@@ -1009,7 +1010,8 @@ function displayNewsFilter(view, version) {
       previousOverrides.set(id, history);
     }
   }
-  if (decisionsChanged || historyChanged) drawFilteredArticles();
+  if (decisionsChanged || historyChanged || statusChanged)
+    drawFilteredArticles();
   updateFilterControls();
   updateEventControls();
   clearTimeout(filterPollTimer);
@@ -1113,6 +1115,10 @@ function drawFilteredArticles() {
       )
     : filterArticles;
   const list = byId("news-filter-articles");
+  if (!articles.length && filterView?.run?.status === "running") {
+    list.replaceChildren(element("p", "篩選中…", "hint"));
+    return;
+  }
   if (outcome === "pending" && !articles.length) {
     list.replaceChildren(element("p", "目前沒有待確認的文章。", "hint"));
     return;
