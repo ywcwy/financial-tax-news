@@ -176,7 +176,7 @@ export function buildReport(
   completed: CompletedSource[],
 ): string {
   const lines = [
-    "# 財稅雷達搜尋報告",
+    "# 財稅情報員搜尋報告",
     "",
     `- 執行 ID：\`${results.runId}\``,
     `- 時間窗：${results.window.start} 至 ${results.window.end}（${results.window.timeZone}，含首尾）`,
