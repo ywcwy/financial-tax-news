@@ -14,7 +14,24 @@ import {
   createSfbNewsSource,
 } from "./tools/paginated-listing/sfb-listings.ts";
 import { paginatedListingTool } from "./tools/paginated-listing/index.ts";
+import type { SearchSource } from "./tools/paginated-listing/scan.ts";
 import type { SourceDefinition } from "./tools/search-tool.ts";
+
+function officialListing(
+  id: string,
+  name: string,
+  section: string,
+  createSource: () => SearchSource,
+): SourceDefinition {
+  return {
+    id,
+    publisher: { kind: "government", name },
+    section,
+    createTool: () => paginatedListingTool(createSource()),
+    createArticleLeadReader: () => createSource().readDescription,
+    createArticleBodyReader: () => createSource().readBody,
+  };
+}
 
 export const searchProfiles = [
   {
@@ -24,61 +41,40 @@ export const searchProfiles = [
     timeZone: "Asia/Taipei",
     tool: "paginated-listing",
     sources: [
-      {
-        id: "mof-news",
-        publisher: { kind: "government", name: "財政部" },
-        section: "本部新聞",
-        createTool: () => paginatedListingTool(createMofSource()),
-      },
-      {
-        id: "mof-law",
-        publisher: { kind: "government", name: "財政部" },
-        section: "最新訊息",
-        createTool: () => paginatedListingTool(createLawSource()),
-      },
-      {
-        id: "fsc-law",
-        publisher: { kind: "government", name: "金融監督管理委員會" },
-        section: "最新訊息",
-        createTool: () => paginatedListingTool(createFscLawSource()),
-      },
-      {
-        id: "banking-law",
-        publisher: { kind: "government", name: "銀行局" },
-        section: "最新訊息",
-        createTool: () => paginatedListingTool(createBankingLawSource()),
-      },
-      {
-        id: "fsc-news",
-        publisher: { kind: "government", name: "金融監督管理委員會" },
-        section: "新聞稿",
-        createTool: () => paginatedListingTool(createFscNewsSource()),
-      },
-      {
-        id: "sfb-news",
-        publisher: { kind: "government", name: "證券期貨局" },
-        section: "新聞稿",
-        createTool: () => paginatedListingTool(createSfbNewsSource()),
-      },
-      {
-        id: "sfb-bulletin",
-        publisher: { kind: "government", name: "證券期貨局" },
-        section: "最新消息",
-        createTool: () => paginatedListingTool(createSfbBulletinSource()),
-      },
-      {
-        id: "ib-news",
-        publisher: { kind: "government", name: "保險局" },
-        section: "新聞稿",
-        createTool: () => paginatedListingTool(createInsuranceNewsSource()),
-      },
-      {
-        id: "ib-announcements",
-        publisher: { kind: "government", name: "保險局" },
-        section: "重要公告",
-        createTool: () =>
-          paginatedListingTool(createInsuranceAnnouncementsSource()),
-      },
+      officialListing("mof-news", "財政部", "本部新聞", createMofSource),
+      officialListing("mof-law", "財政部", "最新訊息", createLawSource),
+      officialListing(
+        "fsc-law",
+        "金融監督管理委員會",
+        "最新訊息",
+        createFscLawSource,
+      ),
+      officialListing(
+        "banking-law",
+        "銀行局",
+        "最新訊息",
+        createBankingLawSource,
+      ),
+      officialListing(
+        "fsc-news",
+        "金融監督管理委員會",
+        "新聞稿",
+        createFscNewsSource,
+      ),
+      officialListing("sfb-news", "證券期貨局", "新聞稿", createSfbNewsSource),
+      officialListing(
+        "sfb-bulletin",
+        "證券期貨局",
+        "最新消息",
+        createSfbBulletinSource,
+      ),
+      officialListing("ib-news", "保險局", "新聞稿", createInsuranceNewsSource),
+      officialListing(
+        "ib-announcements",
+        "保險局",
+        "重要公告",
+        createInsuranceAnnouncementsSource,
+      ),
     ],
   },
 ] as const;

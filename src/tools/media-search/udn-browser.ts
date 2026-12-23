@@ -92,46 +92,58 @@ export async function openUdnBrowserSession(
         userAgent,
         serviceWorkers: "block",
       });
+      const context = page.context();
       let blockedUrl: string | undefined;
+      let routeFailure: Error | undefined;
       try {
-        await page.context().routeWebSocket("**/*", (socket) => socket.close());
-        await page.context().route("**/*", async (route) => {
-          const request = route.request();
-          const target = new URL(request.url());
-          const collectsResults = [
-            "document",
-            "xhr",
-            "fetch",
-            "eventsource",
-          ].includes(request.resourceType());
-          if (
-            target.origin === url.origin ? !allowsPath(target) : collectsResults
-          ) {
-            if (collectsResults) blockedUrl ??= target.href;
-            await route.abort();
-            return;
-          }
-          // Chromium only intercepts the first request in a redirect chain.
-          const response = await route
-            .fetch({ maxRedirects: 0, timeout: 20_000 })
-            .catch(() => null);
-          if (!response) {
-            await route.abort();
-            return;
-          }
+        await context.routeWebSocket("**/*", (socket) => socket.close());
+        await context.route("**/*", async (route) => {
           try {
+            const request = route.request();
+            const target = new URL(request.url());
+            const collectsResults = [
+              "document",
+              "xhr",
+              "fetch",
+              "eventsource",
+            ].includes(request.resourceType());
             if (
-              response.status() >= 300 &&
-              response.status() < 400 &&
-              response.headers().location
+              target.origin === url.origin
+                ? !allowsPath(target)
+                : collectsResults
             ) {
               if (collectsResults) blockedUrl ??= target.href;
               await route.abort();
-            } else {
-              await route.fulfill({ response });
+              return;
             }
-          } finally {
-            await response.dispose();
+            // Chromium only intercepts the first request in a redirect chain.
+            const response = await route
+              .fetch({ maxRedirects: 0, timeout: 20_000 })
+              .catch(() => null);
+            if (!response) {
+              await route.abort();
+              return;
+            }
+            try {
+              if (
+                response.status() >= 300 &&
+                response.status() < 400 &&
+                response.headers().location
+              ) {
+                if (collectsResults) blockedUrl ??= target.href;
+                await route.abort();
+              } else {
+                await route.fulfill({ response });
+              }
+            } finally {
+              await response.dispose();
+            }
+          } catch (error) {
+            // Playwright invokes route handlers independently of the page load.
+            if (context.isClosed()) return;
+            routeFailure ??=
+              error instanceof Error ? error : new Error(String(error));
+            await route.abort().catch(() => {});
           }
         });
         const response = await page.goto(url.href, {
@@ -251,6 +263,7 @@ export async function openUdnBrowserSession(
         };
       } finally {
         await page.close();
+        if (routeFailure) throw routeFailure;
       }
     },
     close: () => browser.close(),

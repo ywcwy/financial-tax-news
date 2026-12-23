@@ -1,3 +1,4 @@
+import { articleDescription } from "../article-description.ts";
 import { load } from "cheerio";
 import { dateFromRoc } from "../../search.ts";
 import type { SearchSource } from "./scan.ts";
@@ -16,6 +17,7 @@ export function createBankingLawSource(
   return {
     name: "銀行局金融法規「最新訊息」",
     url: bankingLawUrl,
+    readDescription: articleDescription(bankingLawUrl, request),
     dateField: "最新訊息列表／發文日期",
     async readPage(page) {
       const url = new URL(bankingLawUrl);

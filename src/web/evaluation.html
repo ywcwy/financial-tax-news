@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>事件分群評估 · 財稅情豹員</title>
+    <link rel="stylesheet" href="/search-ui.css" />
+    <link rel="stylesheet" href="/evaluation.css" />
+    <script type="module" src="/evaluation.js"></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="shell">
+        <img
+          class="brand-photo"
+          src="/tax-leopard.png"
+          width="68"
+          height="68"
+          alt=""
+        />
+        <div>
+          <p class="brand">財稅情豹員</p>
+          <p class="subtitle">事件分群評估</p>
+        </div>
+      </div>
+    </header>
+    <main class="shell workspace evaluation-workspace">
+      <aside class="card evaluation-sidebar" aria-labelledby="batch-list-title">
+        <nav aria-label="工作區">
+          <a id="back-to-search" href="/">返回歷史查詢</a>
+        </nav>
+        <h2 id="batch-list-title">評估批次</h2>
+        <ul id="batch-list"></ul>
+        <p id="batch-list-status" class="hint" role="status"></p>
+      </aside>
+
+      <section class="card evaluation-main" aria-labelledby="evaluation-title">
+        <h1 id="evaluation-title">事件分群評估</h1>
+        <p id="evaluation-status" class="form-message" role="status"></p>
+        <form id="batch-create" hidden>
+          <label
+            >批次用途
+            <select name="purpose">
+              <option value="adjustment">門檻調整批次</option>
+              <option value="validation">獨立驗證批次</option>
+            </select>
+          </label>
+          <label id="adjustment-batch-field" hidden
+            >對照的門檻調整批次
+            <select name="adjustmentBatchId" disabled></select>
+          </label>
+          <fieldset>
+            <legend>文章刊登日期</legend>
+            <div class="dates">
+              <label>起日<input name="start" type="date" required /></label>
+              <label>訖日<input name="end" type="date" required /></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>搜尋來源</legend>
+            <div id="batch-sources"></div>
+          </fieldset>
+          <button type="submit" class="primary">建立評估批次</button>
+        </form>
+        <section id="batch-detail" aria-label="人工事件標註" hidden>
+          <p id="batch-window" class="hint"></p>
+          <p id="batch-progress" role="status"></p>
+          <div class="batch-finalization">
+            <button id="batch-finalize" type="button" class="primary">
+              定版評估批次
+            </button>
+            <p id="batch-finalized-status" class="hint" role="status"></p>
+            <p id="batch-finalize-error" class="form-message" role="status"></p>
+          </div>
+          <div id="batch-articles"></div>
+        </section>
+      </section>
+    </main>
+  </body>
+</html>

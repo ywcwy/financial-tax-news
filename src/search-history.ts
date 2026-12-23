@@ -6,6 +6,7 @@ import { publicationKey, type PublicationHit } from "./publications.ts";
 import type { FollowUp, SearchItem, SearchWindow } from "./search.ts";
 import { readSearchStore, type RunSummary } from "./storage.ts";
 import type { RunSource } from "./tools/search-tool.ts";
+import { contentTags as findContentTags } from "./content-tags.ts";
 
 export const runIdPattern = "[a-f0-9-]{36}";
 const runIdRegex = new RegExp(`^${runIdPattern}$`);
@@ -66,13 +67,17 @@ export function resultView(
   json: string | undefined,
   hits: PublicationHit[],
   runSources: RunSummary["sources"],
+  withDescriptions = false,
 ) {
   const data = json === undefined ? undefined : readExport(json);
   const sources = exportSources(data);
   const bySource = new Map(sources.map((source) => [source.id, source]));
   const articles = new Map<
     string,
-    Omit<StoredItem, "keywordMatches"> & { keywords: string[] }
+    Omit<StoredItem, "keywordMatches"> & {
+      keywords: string[];
+      contentTags: string[];
+    }
   >();
   for (const item of data?.items ?? data?.announcements ?? []) {
     const source = item.source ?? sources[0];
@@ -100,6 +105,10 @@ export function resultView(
         ...fields,
         source,
         publisher,
+        contentTags:
+          publisher?.kind === "government"
+            ? findContentTags(item.title, item.description)
+            : [],
         keywords: [
           ...new Set((keywordMatches ?? []).map(({ keyword }) => keyword)),
         ],
@@ -129,18 +138,40 @@ export function resultView(
   return {
     items: hits.length
       ? hits.map(
-          ({ sourceId, articleKey, title, url, publicationDate, keywords }) => {
+          ({
+            sourceId,
+            articleKey,
+            title,
+            url,
+            publicationDate,
+            keywords,
+            description,
+            contentTags,
+          }) => {
             const snapshot = snapshotsByPublication.get(
               JSON.stringify([sourceId, articleKey]),
             );
+            const publisher =
+              snapshot?.publisher ?? bySource.get(sourceId)?.publisher;
             return {
               title,
               url,
               publicationDate,
               keywords,
+              ...(withDescriptions && {
+                description:
+                  description ??
+                  (snapshot?.title === title
+                    ? snapshot.description
+                    : undefined),
+              }),
+              contentTags:
+                contentTags ??
+                (publisher?.kind === "government"
+                  ? findContentTags(title)
+                  : []),
               source: snapshot?.source ?? hitSources.get(sourceId),
-              publisher:
-                snapshot?.publisher ?? bySource.get(sourceId)?.publisher,
+              publisher,
               dateBasis:
                 snapshot?.publicationDate === publicationDate
                   ? snapshot.dateBasis
@@ -267,11 +298,21 @@ export function searchHistory(outputDirectory: string, service: HistoryStore) {
     for (const [id, run] of jsonOnly) {
       if (!runs.has(id)) runs.set(id, run);
     }
-    return [...runs.values()].sort(
-      (a, b) =>
-        (b.startedAt ? Date.parse(b.startedAt) : 0) -
-        (a.startedAt ? Date.parse(a.startedAt) : 0),
-    );
+    return [...runs.values()]
+      .sort(
+        (a, b) =>
+          (b.startedAt ? Date.parse(b.startedAt) : 0) -
+          (a.startedAt ? Date.parse(a.startedAt) : 0),
+      )
+      .map((run) => ({
+        ...run,
+        sources: run.sources.map((source) => {
+          const historySourceId = publicationSourceId(source);
+          return historySourceId && historySourceId !== source.id
+            ? { ...source, historySourceId }
+            : source;
+        }),
+      }));
   }
 
   function getRun(id: string) {

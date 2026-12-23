@@ -15,6 +15,12 @@ search.sqlite
 search.sqlite-journal
 search.sqlite-wal
 search.sqlite-shm
+event-evaluation.sqlite
+event-evaluation.sqlite-journal
+event-evaluation.sqlite-wal
+event-evaluation.sqlite-shm
+event-evaluation.md
+event-evaluation.json
 search-report.md
 search-results.json
 search-report.md.*.tmp

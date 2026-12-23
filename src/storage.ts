@@ -21,6 +21,9 @@ import type {
   SearchWindow,
 } from "./search.ts";
 
+import { newsFilterStore } from "./news-filter-store.ts";
+import { eventClusteringStore } from "./event-clustering-revisions.ts";
+
 type SourceProgress = RunSource & {
   status: "pending" | "running" | ToolOutcome["status"];
   stopReason: ToolOutcome["stopReason"] | null;
@@ -92,6 +95,8 @@ export function openSearchStore(path: string) {
         publication_date TEXT NOT NULL,
         observed_at TEXT NOT NULL,
         observed_run_id TEXT NOT NULL,
+        content_tags_checked INTEGER NOT NULL DEFAULT 0,
+        description TEXT,
         PRIMARY KEY (source_id, article_key)
       );
       -- Backfilled hits may refer to an execution in a read-only archive.
@@ -102,6 +107,24 @@ export function openSearchStore(path: string) {
         keywords TEXT NOT NULL CHECK (json_valid(keywords)),
         PRIMARY KEY (run_id, source_id, article_key),
         FOREIGN KEY (source_id, article_key) REFERENCES publications(source_id, article_key)
+      );
+      CREATE TABLE IF NOT EXISTS publication_tags (
+        source_id TEXT NOT NULL,
+        article_key TEXT NOT NULL,
+        keyword TEXT NOT NULL,
+        PRIMARY KEY (source_id, article_key, keyword),
+        FOREIGN KEY (source_id, article_key) REFERENCES publications(source_id, article_key)
+      );
+      CREATE TABLE IF NOT EXISTS news_embeddings (
+        model TEXT NOT NULL,
+        input_hash TEXT NOT NULL,
+        vector TEXT NOT NULL CHECK (json_valid(vector)),
+        PRIMARY KEY (model, input_hash)
+      );
+      -- A search run can also live in a read-only archive.
+      CREATE TABLE IF NOT EXISTS search_event_results (
+        run_id TEXT PRIMARY KEY,
+        result TEXT NOT NULL CHECK (json_valid(result))
       );
     `);
     if (
@@ -134,6 +157,19 @@ export function openSearchStore(path: string) {
     if (!runColumns.some(({ name }) => name === "cli_lease_until")) {
       db.exec("ALTER TABLE search_runs ADD COLUMN cli_lease_until INTEGER");
     }
+    const publicationColumns = db
+      .prepare("PRAGMA table_info(publications)")
+      .all();
+    if (
+      !publicationColumns.some(({ name }) => name === "content_tags_checked")
+    ) {
+      db.exec(
+        "ALTER TABLE publications ADD COLUMN content_tags_checked INTEGER NOT NULL DEFAULT 0",
+      );
+    }
+    if (!publicationColumns.some(({ name }) => name === "description")) {
+      db.exec("ALTER TABLE publications ADD COLUMN description TEXT");
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.close();
@@ -156,6 +192,8 @@ export function openSearchStore(path: string) {
   const writePublications = preparePublicationWriter(db);
 
   return {
+    newsFilter: newsFilterStore(db, transaction),
+    eventClustering: eventClusteringStore(db, transaction),
     createRun(
       window: SearchWindow,
       sources: RunSource[],
@@ -317,11 +355,69 @@ export function openSearchStore(path: string) {
     importPublications(runs: PublicationObservations[]) {
       return transaction(() => runs.map(writePublications));
     },
-    getPublicationHits(runId: string): PublicationHit[] {
+    getNewsBatch(
+      window: SearchWindow,
+      sources: readonly { id: string; official: boolean }[],
+    ) {
       return db
         .prepare(
           `
-          SELECT hit.source_id, hit.article_key, p.title, p.url, p.publication_date, hit.keywords
+        SELECT p.source_id, p.article_key, p.title, p.url, p.publication_date,
+          COALESCE(p.description, (
+            SELECT item.value ->> '$.description'
+            FROM search_artifacts AS artifact,
+              json_each(COALESCE(artifact.results -> '$.items', artifact.results -> '$.announcements')) AS item
+            WHERE artifact.run_id = p.observed_run_id AND item.value ->> '$.url' = p.url
+              AND (item.value ->> '$.source.id' IS NULL OR item.value ->> '$.source.id' = p.source_id)
+            LIMIT 1
+          )) AS description,
+          (SELECT json_group_array(keyword) FROM publication_tags
+            WHERE source_id = p.source_id AND article_key = p.article_key) AS tags
+        FROM json_each(?) AS selected
+        JOIN publications AS p ON p.source_id = selected.value ->> '$.id'
+        WHERE p.publication_date BETWEEN ? AND ?
+          AND (selected.value ->> '$.official' = 0 OR EXISTS (
+            SELECT 1 FROM publication_tags
+            WHERE source_id = p.source_id AND article_key = p.article_key
+          ))
+        ORDER BY p.url, p.source_id, p.article_key
+      `,
+        )
+        .all(JSON.stringify(sources), window.start, window.end)
+        .map((row) => ({
+          sourceId: String(row.source_id),
+          articleKey: String(row.article_key),
+          title: String(row.title),
+          url: String(row.url),
+          publicationDate: String(row.publication_date),
+          description:
+            typeof row.description === "string" ? row.description : undefined,
+          contentTags: JSON.parse(String(row.tags)) as string[],
+        }));
+    },
+    getNewsEmbedding(model: string, inputHash: string): unknown {
+      const row = db
+        .prepare(
+          "SELECT vector FROM news_embeddings WHERE model = ? AND input_hash = ?",
+        )
+        .get(model, inputHash);
+      return row && JSON.parse(String(row.vector));
+    },
+    saveNewsEmbedding(model: string, inputHash: string, vector: number[]) {
+      db.prepare(
+        "INSERT INTO news_embeddings VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+      ).run(model, inputHash, JSON.stringify(vector));
+    },
+    getPublicationHits(
+      runId: string,
+      withDescriptions = false,
+    ): PublicationHit[] {
+      return db
+        .prepare(
+          `
+          SELECT hit.source_id, hit.article_key, p.title, p.url, p.publication_date, hit.keywords, p.description,
+            CASE WHEN p.content_tags_checked THEN (SELECT json_group_array(keyword) FROM publication_tags AS tag
+              WHERE tag.source_id = hit.source_id AND tag.article_key = hit.article_key) END AS content_tags
           FROM publication_hits AS hit
           JOIN publications AS p USING (source_id, article_key)
           WHERE hit.run_id = ?
@@ -336,6 +432,14 @@ export function openSearchStore(path: string) {
           url: String(row.url),
           publicationDate: String(row.publication_date),
           keywords: JSON.parse(String(row.keywords)) as string[],
+          ...(withDescriptions &&
+            typeof row.description === "string" && {
+              description: row.description,
+            }),
+          contentTags:
+            typeof row.content_tags === "string"
+              ? (JSON.parse(row.content_tags) as string[])
+              : undefined,
         }));
     },
     ...reader,

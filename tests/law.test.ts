@@ -15,6 +15,8 @@ function html(page: number, repeated = false) {
 test("法規來源翻頁並保留民國日期原文", async () => {
   const urls: string[] = [];
   const source = createLawSource(async (url) => {
+    if (new URL(String(url)).pathname === "/robots.txt")
+      return new Response("User-agent: *\nDisallow: /");
     urls.push(String(url));
     return new Response(html(urls.length));
   });
@@ -32,7 +34,11 @@ test("法規來源翻頁並保留民國日期原文", async () => {
 
 test("有限來源讀到末頁時標示部分完成並保留結果", async () => {
   let page = 0;
-  const source = createLawSource(async () => new Response(html(++page)));
+  const source = createLawSource(async (url) => {
+    if (new URL(String(url)).pathname === "/robots.txt")
+      return new Response("User-agent: *\nDisallow: /");
+    return new Response(html(++page));
+  });
   const result = await runSearch(
     source,
     searchWindow("2026-01-01", "2026-12-01", "Asia/Taipei"),

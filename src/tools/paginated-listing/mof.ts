@@ -1,3 +1,4 @@
+import { articleDescription } from "../article-description.ts";
 import { randomUUID } from "node:crypto";
 import { load } from "cheerio";
 import { CookieJar } from "tough-cookie";
@@ -110,6 +111,7 @@ export function createMofSource(request: typeof fetch = fetch): SearchSource {
   return {
     name: "財政部「本部新聞」",
     url: MOF_URL,
+    readDescription: articleDescription(MOF_URL, request),
     dateField: "本部新聞列表／發布日期",
     async readPage(page) {
       const headers = new Headers();

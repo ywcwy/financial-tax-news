@@ -14,6 +14,7 @@ import {
 import type { SearchWindow } from "./search.ts";
 import { cliLeaseRenewalInterval, openSearchStore } from "./storage.ts";
 import { publicationSourceId } from "./publication-sources.ts";
+import { newsEventBatch, type NewsEmbeddings } from "./news-events.ts";
 
 type SourceProgressContext = {
   source: RunSource;
@@ -55,11 +56,13 @@ export function openSearchRuns(
     recoverInterrupted = false,
     origin = "service",
     logProgress,
+    embeddings,
   }: {
     sources?: readonly SourceDefinition[];
     recoverInterrupted?: boolean;
     origin?: "cli" | "service";
     logProgress?: SearchProgress;
+    embeddings?: NewsEmbeddings;
   } = {},
 ) {
   const store = openSearchStore(join(directory, "search.sqlite"));
@@ -94,6 +97,7 @@ export function openSearchRuns(
       results.items.map((item) => ({
         ...item,
         sourceId: publicationSourceId(item.source) ?? "",
+        isGovernment: item.publisher?.kind === "government",
       })),
       exportDirectory,
     );
@@ -300,10 +304,15 @@ export function openSearchRuns(
       return submitPrepared({ ...prepared, mediaTopics }, { exportDirectory });
     },
     submitPrepared,
+    newsFilter: store.newsFilter,
     listRuns: store.listRuns,
     getRun: store.getRun,
     getArtifacts: store.getArtifacts,
     getPublicationHits: store.getPublicationHits,
+    eventClustering: store.eventClustering,
+    getNewsEmbedding: store.getNewsEmbedding,
+    saveNewsEmbedding: store.saveNewsEmbedding,
+    clusterNewsBatch: embeddings && newsEventBatch(store, embeddings),
     close: store.close,
   };
 }

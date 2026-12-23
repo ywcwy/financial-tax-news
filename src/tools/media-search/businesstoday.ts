@@ -1,3 +1,4 @@
+import { articleDescription } from "../article-description.ts";
 import { keywordPageProgress, type PageProgress } from "./keyword-progress.ts";
 import {
   mediaSearchTopics,
@@ -280,6 +281,7 @@ export function createBusinessTodaySource({
 }: BusinessTodayOptions = {}): SourceDefinition {
   return {
     id: "businesstoday-news",
+    createArticleLeadReader: () => articleDescription(searchRoot, request),
     publisher: { kind: "media", name: "今週刊" },
     section: "站內搜尋",
     createTool: (selectedTopics = topics) => ({

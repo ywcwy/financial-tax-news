@@ -9,6 +9,7 @@
     "start": "node --disable-warning=ExperimentalWarning src/server.ts",
     "search": "node --disable-warning=ExperimentalWarning src/cli.ts",
     "search:media": "node --disable-warning=ExperimentalWarning src/cli.ts --profile media",
+    "evaluate:events": "node --disable-warning=ExperimentalWarning src/evaluate-events.ts",
     "migrate:publications": "node --disable-warning=ExperimentalWarning src/migrate-publications.ts",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts",
     "check": "tsc && prettier --check src tests"

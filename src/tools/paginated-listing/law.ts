@@ -1,3 +1,4 @@
+import { articleBody, articleDescription } from "../article-description.ts";
 import { load } from "cheerio";
 import { dateFromRoc } from "../../search.ts";
 import type { SearchSource } from "./scan.ts";
@@ -9,10 +10,21 @@ function createLawListingSource(
   name: string,
   listingUrl: string,
   request: typeof fetch,
+  additionalArticleOrigin?: string,
 ): SearchSource {
+  const local = articleBody(listingUrl, request);
+  const external =
+    additionalArticleOrigin && articleBody(additionalArticleOrigin, request);
   return {
     name,
     url: listingUrl,
+    readDescription: articleDescription(listingUrl, request),
+    readBody(href, title, signal) {
+      if (external && URL.parse(href)?.origin === additionalArticleOrigin) {
+        return external(href, title, signal);
+      }
+      return local(href, title, signal);
+    },
     dateField: "最新訊息列表／資料日期",
     coverageLimit:
       "來源僅顯示近三個月的資料，無法確認時間窗更早的部分；請另行補查。",
@@ -107,5 +119,6 @@ export function createFscLawSource(
     "金管會主管法規共用系統「最新訊息」",
     FSC_LAW_URL,
     request,
+    "https://gazette.nat.gov.tw",
   );
 }

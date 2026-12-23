@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { SearchItem } from "./search.ts";
+import { contentTags } from "./content-tags.ts";
 import {
   businessTodayArticleId,
   businessWeeklyArchiveId,
@@ -9,8 +10,8 @@ import {
 
 export type PublicationItem = Pick<
   SearchItem,
-  "url" | "title" | "publicationDate" | "keywordMatches"
-> & { sourceId: string };
+  "url" | "title" | "description" | "publicationDate" | "keywordMatches"
+> & { sourceId: string; isGovernment?: boolean };
 
 export type PublicationObservations = {
   runId: string;
@@ -25,6 +26,8 @@ export type PublicationHit = {
   url: string;
   publicationDate: string;
   keywords: string[];
+  description?: string;
+  contentTags?: string[];
 };
 
 export function publicationKey(href: string): string | undefined {
@@ -75,13 +78,13 @@ export function publicationKey(href: string): string | undefined {
 
 export function preparePublicationWriter(db: DatabaseSync) {
   const insert = db.prepare(`
-    INSERT INTO publications (source_id, article_key, title, url, publication_date, observed_at, observed_run_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO publications (source_id, article_key, title, url, publication_date, observed_at, observed_run_id, content_tags_checked, description)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (source_id, article_key) DO NOTHING
   `);
   const update = db.prepare(`
     UPDATE publications
-    SET title = ?, url = ?, publication_date = ?, observed_at = ?, observed_run_id = ?
+    SET title = ?, url = ?, publication_date = ?, observed_at = ?, observed_run_id = ?, content_tags_checked = ?, description = ?
     WHERE source_id = ? AND article_key = ?
       AND (observed_at, observed_run_id) < (?, ?)
   `);
@@ -90,6 +93,12 @@ export function preparePublicationWriter(db: DatabaseSync) {
     VALUES (?, ?, ?, ?)
     ON CONFLICT (run_id, source_id, article_key) DO NOTHING
   `);
+  const clearTags = db.prepare(
+    "DELETE FROM publication_tags WHERE source_id = ? AND article_key = ?",
+  );
+  const recordTag = db.prepare(
+    "INSERT INTO publication_tags (source_id, article_key, keyword) VALUES (?, ?, ?)",
+  );
 
   return ({ runId, startedAt, items }: PublicationObservations) => {
     const hits = new Map<
@@ -127,28 +136,49 @@ export function preparePublicationWriter(db: DatabaseSync) {
     let hitsAdded = 0;
     for (const { key, item, keywords } of hits.values()) {
       const { sourceId, title, url, publicationDate } = item;
-      if (
-        insert.run(sourceId, key, title, url, publicationDate, time, runId)
-          .changes
-      )
-        publicationsAdded++;
-      else
+      const description =
+        typeof item.description === "string" ? item.description.trim() : "";
+      const checked = Number(item.isGovernment !== undefined);
+      const inserted = insert.run(
+        sourceId,
+        key,
+        title,
+        url,
+        publicationDate,
+        time,
+        runId,
+        checked,
+        description,
+      ).changes;
+      publicationsAdded += Number(inserted);
+      const updated =
+        inserted ||
         update.run(
           title,
           url,
           publicationDate,
           time,
           runId,
+          checked,
+          description,
           sourceId,
           key,
           time,
           runId,
-        );
+        ).changes;
 
       hitsAdded += Number(
         recordHit.run(runId, sourceId, key, JSON.stringify([...keywords]))
           .changes,
       );
+      if (updated) {
+        clearTags.run(sourceId, key);
+        for (const keyword of item.isGovernment
+          ? contentTags(title, item.description)
+          : []) {
+          recordTag.run(sourceId, key, keyword);
+        }
+      }
     }
     return {
       publicationsAdded,

@@ -1,3 +1,4 @@
+import { articleBody, articleDescription } from "../article-description.ts";
 import { load, type CheerioAPI } from "cheerio";
 import { dateFromRoc } from "../../search.ts";
 import type { ListingPage, SearchSource } from "./scan.ts";
@@ -39,8 +40,12 @@ export function createFscListingSource(
   layout: ListingLayout,
   request: typeof fetch = fetch,
 ): SearchSource {
+  const paragraphs =
+    ".page_content .main-a_03 p, .page_content .main-a_03:not(:has(p)), .page_content p";
   return {
     ...source,
+    readDescription: articleDescription(source.url, request, paragraphs),
+    readBody: articleBody(source.url, request, paragraphs),
     async readPage(page) {
       const url = new URL(source.url);
       if (page > 1) {

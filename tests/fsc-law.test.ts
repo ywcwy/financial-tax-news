@@ -38,6 +38,8 @@ test("金管會法規來源可單獨選取並收錄起訖日", async (t) => {
   const requested: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: URL) => {
     requested.push(url.href);
+    if (new URL(url).pathname === "/robots.txt")
+      return new Response("User-agent: *\nDisallow: /");
     return new Response(listing(requested.length));
   });
   const runs = openSearchRuns(directory);
@@ -49,7 +51,11 @@ test("金管會法規來源可單獨選取並收錄起訖日", async (t) => {
     },
   ).completion;
 
-  assert.deepEqual(requested, [listingUrl, pageTwoUrl]);
+  assert.deepEqual(requested, [
+    listingUrl,
+    pageTwoUrl,
+    "https://law.fsc.gov.tw/robots.txt",
+  ]);
   assert.equal(result.status, "complete");
   assert.equal(result.stopReason, "before_window");
   assert.deepEqual(

@@ -51,10 +51,22 @@
           </fieldset>
           <fieldset id="keyword-section" hidden>
             <legend>
-              媒體共用關鍵字 <span class="count" id="keyword-count"></span>
+              媒體共用關鍵字
+              <span class="count" id="keyword-count" aria-live="polite"></span>
             </legend>
+            <div
+              class="source-actions"
+              role="group"
+              aria-label="所有媒體關鍵字"
+            >
+              <button type="button" id="select-all-keywords" disabled>
+                全部勾選
+              </button>
+              <button type="button" id="clear-keywords" disabled>
+                全部清除
+              </button>
+            </div>
             <div class="keyword-controls">
-              <label>主題<select id="topic"></select></label>
               <label
                 >篩選關鍵字<input type="search" id="keyword-filter"
               /></label>
@@ -64,7 +76,6 @@
               class="keyword-list"
               role="group"
               aria-label="可選媒體共用關鍵字"
-              tabindex="0"
             ></div>
           </fieldset>
           <p id="form-message" class="form-message" role="status"></p>
@@ -79,7 +90,7 @@
           hidden
         >
           <span id="last-search-text"></span
-          ><a id="last-search-link" href="#results">搜尋結果</a>查看
+          ><a id="last-search-link" href="#result-heading">搜尋結果</a>查看
         </p>
         <section id="search-log" class="search-log" hidden>
           <h2 id="search-log-title">搜尋進度</h2>
@@ -91,16 +102,22 @@
         </section>
       </section>
       <section class="card run-panel" aria-labelledby="run-title">
-        <h2 id="run-title">
-          搜尋執行結果 <span id="result-count" class="count" hidden></span>
-        </h2>
+        <h2 id="run-title">歷史查詢</h2>
         <div class="history-controls">
-          <label>歷史來源<select id="history-source" disabled></select></label>
-          <label>搜尋執行歷史<select id="history" disabled></select></label>
+          <label>來源<select id="history-source" disabled></select></label>
+          <label
+            >執行時間 · 新聞起迄日 · 狀態<select id="history" disabled></select
+          ></label>
         </div>
         <p id="history-message" class="hint" role="status"></p>
+        <p class="hint"><a href="/evaluation">評估批次</a></p>
         <p id="run-message" class="hint" role="status"></p>
         <div id="run-detail" hidden>
+          <p id="evaluation-run-link-row" class="hint" hidden>
+            <a id="evaluation-run-link" href="/evaluation"
+              >從本次搜尋建立評估批次</a
+            >
+          </p>
           <ul class="progress-list" id="progress" aria-label="來源進度"></ul>
           <section
             class="results"
@@ -109,14 +126,335 @@
             tabindex="-1"
             hidden
           >
-            <div id="articles"></div>
-            <details id="follow-up" class="follow-up">
-              <summary id="follow-up-summary"></summary>
-              <ul id="follow-up-items"></ul>
-            </details>
+            <div
+              id="result-tabs"
+              class="result-tabs"
+              role="tablist"
+              aria-label="搜尋結果檢視"
+            >
+              <button
+                id="result-heading"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                aria-controls="search-result-panel"
+              >
+                本次搜尋 · 共
+                <span id="result-count" aria-live="polite"></span>
+              </button>
+              <button
+                id="news-filter-tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="news-filter-panel"
+                tabindex="-1"
+              >
+                新聞篩選
+                <span id="news-filter-keep-count" aria-live="polite"></span>
+              </button>
+              <button
+                id="events-after"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="event-result-panel"
+                tabindex="-1"
+              >
+                事件分群
+              </button>
+            </div>
+            <div
+              id="search-result-panel"
+              role="tabpanel"
+              aria-labelledby="result-heading"
+            >
+              <div
+                id="result-tags"
+                class="result-tags"
+                role="group"
+                aria-label="依標籤篩選新聞"
+                hidden
+              ></div>
+              <div id="articles"></div>
+              <details id="follow-up" class="result-notes" hidden>
+                <summary id="follow-up-summary"></summary>
+                <ul id="follow-up-items"></ul>
+              </details>
+            </div>
+            <div
+              id="news-filter-panel"
+              role="tabpanel"
+              aria-labelledby="news-filter-tab"
+              hidden
+            >
+              <div class="news-filter-controls">
+                <button
+                  id="start-news-filter"
+                  type="button"
+                  class="primary"
+                  disabled
+                >
+                  篩選新聞
+                </button>
+                <button id="stop-news-filter" type="button" hidden>
+                  停止篩選
+                </button>
+                <button id="resume-news-filter" type="button" hidden>
+                  繼續篩選
+                </button>
+                <button
+                  id="rerun-news-filter"
+                  type="button"
+                  class="primary"
+                  hidden
+                >
+                  重新篩選全部
+                </button>
+                <label
+                  >篩選結果
+                  <select id="news-filter-outcome">
+                    <option value="">全部文章</option>
+                    <option value="keep" selected>保留</option>
+                    <option value="exclude">明確排除</option>
+                    <option value="pending">待確認</option>
+                  </select>
+                </label>
+                <button id="manage-exclusion-rules" type="button" hidden>
+                  管理共用排除標籤
+                </button>
+              </div>
+              <p id="news-filter-status" class="hint" role="status"></p>
+              <p
+                id="news-filter-model-usage"
+                class="hint model-usage"
+                hidden
+              ></p>
+              <div id="news-filter-articles"></div>
+              <details id="news-filter-errors" class="result-notes" hidden>
+                <summary id="news-filter-errors-summary">錯誤紀錄</summary>
+                <ul id="news-filter-error-items" class="hint"></ul>
+              </details>
+            </div>
+            <div
+              id="event-result-panel"
+              role="tabpanel"
+              aria-labelledby="events-after"
+              hidden
+            >
+              <div class="event-actions">
+                <button
+                  type="button"
+                  id="generate-events"
+                  class="primary"
+                  disabled
+                >
+                  產生事件群
+                </button>
+                <button type="button" id="stop-events" hidden>停止分群</button>
+              </div>
+              <div id="event-revision-controls" class="event-actions" hidden>
+                <button id="edit-event-groups" type="button">編修分群</button>
+                <button id="compare-event-groups" type="button">
+                  查看 AI 分群
+                </button>
+                <button id="adopt-event-groups" type="button" hidden>
+                  預覽採用 AI 分群
+                </button>
+                <button id="sync-event-groups" type="button" hidden>
+                  預覽同步篩選
+                </button>
+              </div>
+              <p id="event-filter-status" class="hint" role="status" hidden>
+                請先完成最新一輪新聞篩選，再產生事件群。
+              </p>
+              <p
+                id="event-batch-status"
+                class="hint"
+                role="status"
+                tabindex="-1"
+              ></p>
+              <p
+                id="event-revision-notice"
+                class="hint"
+                role="status"
+                hidden
+              ></p>
+              <p id="event-scope-status" class="hint" role="status" hidden>
+                篩選結果已變更。請先預覽同步篩選。
+              </p>
+              <section
+                id="event-revision-preview"
+                aria-labelledby="event-revision-preview-title"
+                hidden
+              >
+                <h3 id="event-revision-preview-title">分群修訂預覽</h3>
+                <ul id="event-revision-changes"></ul>
+                <div class="event-actions">
+                  <button
+                    id="save-event-revision"
+                    type="button"
+                    class="primary"
+                    disabled
+                  >
+                    儲存修訂
+                  </button>
+                  <button id="cancel-event-revision" type="button">
+                    取消修訂
+                  </button>
+                </div>
+              </section>
+              <p id="event-model-usage" class="hint model-usage" hidden></p>
+              <details id="event-log" class="search-log event-log" hidden>
+                <summary>分群紀錄</summary>
+                <pre
+                  id="event-log-lines"
+                  tabindex="0"
+                  aria-label="分群紀錄"
+                ></pre>
+              </details>
+              <div id="event-results"></div>
+              <details id="event-revision-history" class="result-notes" hidden>
+                <summary>修訂歷史</summary>
+                <ol id="event-revision-history-list"></ol>
+              </details>
+            </div>
           </section>
         </div>
       </section>
     </main>
+    <dialog id="event-target-dialog" aria-labelledby="event-target-title">
+      <form id="event-target-form">
+        <h2 id="event-target-title">選擇目標事件群</h2>
+        <label>
+          目標事件群
+          <select id="event-target" required></select>
+        </label>
+        <div class="event-actions">
+          <button type="submit" class="primary">加入修訂草稿</button>
+          <button id="cancel-event-target" type="button">取消</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="filter-override" aria-labelledby="filter-override-title">
+      <form id="filter-override-form">
+        <h2 id="filter-override-title">人工改判</h2>
+        <p id="filter-override-article"></p>
+        <label>
+          判定
+          <select id="filter-override-outcome" required>
+            <option value="">請選擇判定</option>
+            <option value="keep">保留</option>
+            <option value="exclude">明確排除</option>
+          </select>
+        </label>
+        <label>
+          改判理由
+          <textarea id="filter-override-reason" rows="3" required></textarea>
+        </label>
+        <fieldset id="filter-override-tags" hidden>
+          <legend>排除標籤（至少選一個）</legend>
+          <button id="suggest-exclusion-tag" type="button">
+            AI 推薦排除標籤
+          </button>
+          <button id="add-manual-exclusion-tag" type="button">
+            手動新增標籤
+          </button>
+          <p
+            id="exclusion-tag-suggestion-status"
+            class="hint"
+            role="status"
+          ></p>
+          <button id="use-suggested-exclusion-reason" type="button" hidden>
+            套用 AI 改判理由
+          </button>
+          <fieldset id="new-exclusion-tag" class="exclusion-tag-draft" hidden>
+            <legend>新標籤</legend>
+            <label class="override-tag">
+              <input id="select-new-exclusion-tag" type="checkbox" />
+              使用新標籤
+            </label>
+            <label>
+              標籤名稱
+              <input id="new-exclusion-tag-name" maxlength="40" />
+            </label>
+            <label>
+              適用說明
+              <textarea
+                id="new-exclusion-tag-description"
+                rows="2"
+                maxlength="300"
+              ></textarea>
+            </label>
+            <label class="override-tag">
+              <input id="publish-new-exclusion-tag" type="checkbox" />
+              加入篩選規則，供之後重用
+            </label>
+          </fieldset>
+          <fieldset
+            id="revise-exclusion-tag"
+            class="exclusion-tag-draft"
+            hidden
+          >
+            <legend>更新既有標籤</legend>
+            <p id="existing-exclusion-tag-description" class="hint"></p>
+            <label class="override-tag">
+              <input id="confirm-revise-exclusion-tag" type="checkbox" />
+              更新原本的適用說明
+            </label>
+            <label>
+              更新後的說明
+              <textarea
+                id="revised-exclusion-tag-description"
+                rows="2"
+                maxlength="300"
+              ></textarea>
+            </label>
+          </fieldset>
+          <div id="filter-override-tag-options"></div>
+        </fieldset>
+        <p id="filter-override-error" role="alert"></p>
+        <div class="event-actions">
+          <button type="submit" class="primary">確認改判</button>
+          <button id="cancel-filter-override" type="button">取消</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="exclusion-rule-dialog" aria-labelledby="exclusion-rule-title">
+      <form id="exclusion-rule-form">
+        <h2 id="exclusion-rule-title">管理共用排除標籤</h2>
+        <p class="hint">
+          這裡可以修改已加入篩選規則的標籤說明，或停用自訂標籤。新增單篇文章的標籤請到該篇的「人工改判」。
+        </p>
+        <p id="exclusion-rule-empty" class="hint">
+          目前沒有自訂標籤或修改過的說明。
+        </p>
+        <div id="exclusion-rule-fields" hidden>
+          <label
+            >排除標籤
+            <select id="exclusion-rule-name"></select
+          ></label>
+          <label>
+            適用說明
+            <textarea
+              id="exclusion-rule-description"
+              maxlength="300"
+              rows="3"
+            ></textarea>
+          </label>
+          <label id="exclusion-rule-enabled-option" class="override-tag">
+            <input id="exclusion-rule-enabled" type="checkbox" />
+            啟用標籤
+          </label>
+        </div>
+        <p id="exclusion-rule-error" role="alert"></p>
+        <div class="event-actions">
+          <button id="save-exclusion-rule" type="submit" class="primary">
+            儲存規則
+          </button>
+          <button id="close-exclusion-rules" type="button">關閉</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

@@ -1,10 +1,10 @@
-# 財稅雷達
+# 財稅情報員
 
 公開內容搜尋服務。目前配置台灣財稅，涵蓋財政部、金管會、銀行局、證期局及保險局的九個公開欄目。搜尋時不呼叫模型 API。
 
 ## 規格
 
-- [財稅雷達搜尋規格與來源清單](docs/specs/SPEC.md)
+- [財稅情報員搜尋規格與來源清單](docs/specs/SPEC.md)
 
 ## 開發
 
@@ -93,7 +93,7 @@ npm run search -- --source mof-law --start 2026-11-21 --end 2026-11-27
 
 ## 瀏覽器介面與 HTTP API
 
-在介面選擇起訖日與來源，可把官方與媒體來源放在同一筆搜尋執行。選擇媒體來源時，從主題清單勾選至少一個關鍵字。服務依來源顯示搜尋進度，重新整理頁面可回到同一筆執行。若已有搜尋進行中，頁面會保留目前條件並提供執行中搜尋的連結。
+在介面選擇起訖日與來源，可把官方與媒體來源放在同一筆搜尋執行。媒體關鍵字預設全選。主題預設收合，點擊主題名稱可展開各個關鍵字和「全勾／全刪」，整區也有「全部勾選／全部清除」。同一關鍵字在各主題的勾選狀態會同步。輸入篩選文字時會展開符合的主題，清除篩選後會回到原本的收合狀態。搜尋媒體時須保留至少一個關鍵字。服務依來源顯示搜尋進度，重新整理頁面可回到同一筆執行。若已有搜尋進行中，頁面會保留目前條件並提供執行中搜尋的連結。
 
 可在「歷史來源」篩選搜尋執行，並從「搜尋執行歷史」依時間選擇。歷史合併服務的 SQLite 紀錄及 `OUTPUT_DIR` 下的 CLI 輸出（預設為 `./output`）。同一執行 ID 以 SQLite 保存的輸出為準。只有 JSON 的執行可瀏覽，並可從 HTTP 路徑下載 JSON，開始時間標示為未知。若啟用中時新聞網，請在服務環境提供 `FNA_KEY`。
 
@@ -131,13 +131,89 @@ CLI 與 HTTP 共用[搜尋執行模組](src/search-runs.ts)，由該模組依[�
 
 `src/tools/` 集中放置[共用工具介面](src/tools/search-tool.ts)與各種工具的實作。目前的[分頁列表工具](src/tools/paginated-listing/index.ts)包含[翻頁與完成判準](src/tools/paginated-listing/scan.ts)，以及各官網的列表轉接器。
 
+### 本次搜尋的新聞篩選
+
+切到「新聞篩選」頁籤，按「篩選新聞」，依當次搜尋保存的結果逐篇判定。可切換查看全部文章、保留、明確排除或待確認，並查閱理由、排除標籤、使用的資料與規則版本。服務使用 `GEMINI_API_KEY` 呼叫 Gemini 3.1 Flash-Lite。重新開啟歷史搜尋時，可直接查看已保存的判定與該輪模型用量。用量包含 AI 請求、重試與 Gemini 回報的 token。最大單次輸入是該輪已回報的最大輸入量。
+
+停止或失敗時，已保存的判定保留。「錯誤紀錄」保存在共用 SQLite 的 `news_filter_errors`，可查閱目前這輪失敗嘗試的文章、階段、錯誤類型、Gemini HTTP 狀態碼及重試結果。「繼續篩選」沿用該輪的規則，只處理該輪尚未完成的文章。「重新篩選全部」使用現行規則重判每篇文章。
+
+新聞篩選、事件分群和評估批次定版共用同一個 Gemini 請求佇列。每次呼叫的起始時間預設至少間隔 6.5 秒，可透過 `GEMINI_REQUEST_INTERVAL_MS` 設定，重啟服務後生效。Gemini 回傳 HTTP `429` 時，整個佇列會依建議時間等待，沒有建議時等待 30 秒。篩選最多自動重試一次。若建議等待超過 60 秒，服務會顯示建議的等待時間，之後可按「繼續篩選」。
+
+已有篩選判定的文章都可按「人工改判」，選擇「保留」或「明確排除」並填寫理由。明確排除須至少選一個排除標籤。SQLite 保存人工判定、改判時間和原 AI 判定。人工改判適用於這次搜尋，直到重新篩選產生該篇的新 AI 判定。同輪再次改判或重篩後，都可在該篇的「歷次人工改判」查閱舊紀錄。
+
+選擇「明確排除」後，可以選既有標籤、請 AI 依文章內容推薦，或按「手動新增標籤」自行填寫名稱和適用說明。新標籤預設只用於這篇改判。要在其他文章重用時，可勾選「加入篩選規則，供之後重用」。到「管理共用排除標籤」可以修改已存的適用說明或停用自訂標籤。
+
+| 方法與路徑 | 用途 |
+| ---------- | ---- |
+| `GET /search-runs/<runId>/news-filter` | 讀取最新篩選狀態及各篇目前判定 |
+| `POST /search-runs/<runId>/news-filter/start` | 首次篩選 |
+| `POST /search-runs/<runId>/news-filter/stop` | 停止篩選 |
+| `POST /search-runs/<runId>/news-filter/resume` | 繼續中斷的篩選 |
+| `POST /search-runs/<runId>/news-filter/rerun` | 使用現行規則重新篩選全部 |
+| `POST /search-runs/<runId>/news-filter/override` | 儲存人工改判，傳入 `sourceId`、`articleKey`、`filterRunId`、`outcome`（`keep` 或 `exclude`）、`reason` 和 `tags` |
+
+### 新聞事件分群 API
+
+在歷史查詢選好一筆搜尋後，切到「事件分群」頁籤，再按「產生事件群」。網頁使用 `POST /search-runs/<runId>/news-events`，只分群這次搜尋結果中的新聞。「本次搜尋」保留原有逐篇列表與標籤篩選。「事件分群」顯示代表文章及可展開的其他報導，各篇保留自己的標籤。SQLite 保存每筆搜尋最後一次成功的分群結果及可重用的向量。再次開啟這筆搜尋時，網頁透過 `GET /search-runs/<runId>/news-events` 直接載入已存結果，也可以按「重新分群」更新。取消或失敗時會保留上次完成的結果。
+
+已執行過新聞篩選的搜尋，須等最新一輪篩選完成才能產生事件群。分群只納入有效判定為「保留」的文章，包括人工改判為保留的文章。改判後可按「重新分群」，把最新判定套用到事件群。
+
+「分群紀錄」會逐篇顯示是否重用快取向量或請求新向量，並在完成後顯示統計。按「停止分群」會取消當次工作，已寫入快取的向量可在下次重用。分群會顯示向量模型、實際請求次數及 Gemini 有回報的輸入 token。重用或共用向量的文章另列於快取統計。API 呼叫端可加上 `Accept: application/x-ndjson` 接收逐行 JSON 進度和 `usage` 紀錄，完成結果也包含 `embeddingUsage` 和 `modelUsage`。
+
+在 HTTP 服務的執行環境設定 `GEMINI_API_KEY`。若使用本機 `.env`，可執行 `node --env-file=.env src/server.ts`。查詢使用共用 SQLite 已儲存的發布內容，可涵蓋多次 CLI 與 HTTP 搜尋執行。日期包含起訖兩日，`sourceIds` 必須明確列出至少一個已登錄來源，也可選擇已停用來源的歷史資料。
+
+```sh
+curl http://127.0.0.1:3000/news-events \
+  -H 'Content-Type: application/json' \
+  -d '{"start":"2026-12-04","end":"2026-12-08","sourceIds":["mof-news","money-udn-news"],"threshold":0.15}'
+```
+
+`threshold` 是允許合併的最大 cosine distance，範圍為 0 至 2，預設暫定為 0.15。從跨搜尋批次或尚未執行篩選的搜尋產生事件群時，官方發布內容須至少有一個已儲存的內容標籤。服務優先使用來源摘要，再嘗試讀取允許存取的原文導言。分群請求將每篇的標題與可用導言送到 Gemini，並依模型與輸入內容在 SQLite 快取向量。 [Gemini embedding 文件](https://ai.google.dev/gemini-api/docs/embeddings)
+
+回傳 `model`、`window`、`sourceIds`、`threshold` 和 `groups`。每群包含 `representative` 與 `articles`，其中各篇保有 `url` 和 `contentTags`。`titleOnly: true` 表示僅使用標題，單篇事件也會回傳。未設定金鑰時回傳 `503`，無法取得有效向量時回傳 `502`。再次請求會重用已成功快取的向量。
+
+### 評估批次與人工事件標註
+
+在「歷史查詢」選取一筆已完成最新一輪新聞篩選的搜尋，再按「從本次搜尋建立評估批次」。可以指定批次用途、刊登日期和搜尋來源。系統保留當時有效判定為「保留」的文章，包含人工改判。每篇可建立或加入事件群，或填寫排除原因。獨立驗證批次也可以排除門檻調整批次已標註的事件。
+
+從「評估批次」可重新開啟已保存的標註。候選清單和人工標註存於 `OUTPUT_DIR/event-evaluation.sqlite`（預設為 `./output/event-evaluation.sqlite`），原文透過連結查閱。執行離線瀏覽器測試需安裝 Playwright Chromium，並使用 `RUN_BROWSER_TESTS=1 node --test tests/news-filter.test.ts`。
+
+所有文章都已標註或排除後，按「定版評估批次」。服務優先重用同一模型與輸入的快取向量，只在缺少向量時使用 Gemini。若中途失敗，可以接續重試。定版後，這份 SQLite 資料庫即可離線讀取已保存的批次、標註、向量輸入和向量。
+
+### 離線評估事件分群
+
+從兩個已定版批次的網址取得 `batch` 後面的 ID，先填門檻調整批次，再填與它配對的獨立驗證批次。兩批使用同一向量模型，人工標註的事件互不重疊。
+
+```sh
+npm run evaluate:events -- <門檻調整批次ID> <獨立驗證批次ID>
+```
+
+指令只讀取 `OUTPUT_DIR/event-evaluation.sqlite`，可在離線、沒有 Gemini 金鑰的環境執行。預設在 `OUTPUT_DIR/evaluations/` 下依批次 ID 建立報表目錄，輸出 `event-evaluation.md` 和 `event-evaluation.json`。也可用 `--output <報表目錄>` 指定位置。
+
+階層式分群在調整批次中選擇合併正確率至少 95%、且找回最多同事件配對的門檻，再用同一門檻跑獨立驗證。若沒有候選達標，報表以 `0.15` 提供診斷比較。K-means 使用相同向量與相同群數。報表附上文章連結，可以核對錯合併和同事件拆分。要統計無法讀原文的篇數，標註時選「排除（無法查閱原文）」。
+
+用合成資料重現整個流程時，先執行下列指令，在隔離的暫存目錄中建立已定版的批次。
+
+```sh
+demo_dir=$(mktemp -d)
+node --disable-warning=ExperimentalWarning tests/fixtures/event-evaluation.ts "$demo_dir"
+```
+
+將上一步印出的兩個 ID 依序帶入 CLI，並把 `OUTPUT_DIR` 指向同一目錄。
+
+```sh
+OUTPUT_DIR="$demo_dir" npm run evaluate:events -- <第一個ID> <第二個ID>
+```
+
 ## 容器部署
 
 ```sh
 docker build -t financial-tax-news .
 docker run --rm -p 127.0.0.1:3000:3000 \
   -v financial-tax-news-data:/data \
-  -v "$PWD/output:/app/output:ro" financial-tax-news
+  -v "$PWD/output:/app/output" financial-tax-news
 ```
 
 部署一個服務實例，並將 `DATA_DIR` 掛到可寫入的持久磁碟，讓 SQLite 中的執行紀錄和兩份輸出能跨重啟保留。若 CLI 在容器外執行，將它的 `DATA_DIR` 指向同一份資料庫，或在容器中執行 CLI 並為 CLI 匯出提供可寫入的目錄。主機環境預設 `HOST=127.0.0.1`、`PORT=3000`、`DATA_DIR=./data`，容器預設 `HOST=0.0.0.0`、`PORT=3000`、`DATA_DIR=/data`。此版本的 API 沒有身分驗證，部署在私有網路或由具身分驗證的閘道對外提供。
+
+使用評估批次時，將 `OUTPUT_DIR`（容器預設為 `/app/output`）掛到容器使用者可寫入的持久目錄。
