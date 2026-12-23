@@ -1,14 +1,152 @@
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { chromium } from "playwright";
 import { mediaSearchTopics } from "../src/media-search-settings.ts";
 import { searchWindow } from "../src/search.ts";
 import { openSearchRuns } from "../src/search-runs.ts";
+import { openUdnBrowserSession } from "../src/tools/media-search/udn-browser.ts";
 import { createUdnSource } from "../src/tools/media-search/udn.ts";
 
 const window = searchWindow("2026-12-02", "2026-12-08", "Asia/Taipei");
+
+for (const failingOperation of ["dispose", "fulfill"] as const) {
+  test(
+    `continues to another UDN keyword after a background ${failingOperation} failure`,
+    { timeout: 15_000, skip: !process.env.RUN_BROWSER_TESTS },
+    async (t) => {
+      const background = new EventEmitter();
+      const backgroundReady = once(background, "ready").then(() => {});
+      const launch = chromium.launch.bind(chromium);
+      t.mock.method(chromium, "launch", async () => {
+        const browser = await launch({ headless: true });
+        const newPage = browser.newPage.bind(browser);
+        t.mock.method(
+          browser,
+          "newPage",
+          async (...args: Parameters<typeof newPage>) => {
+            const page = await newPage(...args);
+            const context = page.context();
+            const contextClosed = new Promise<void>((resolve) => {
+              context.once("close", () => resolve());
+            });
+            const registerRoute = context.route.bind(context);
+            t.mock.method(
+              context,
+              "route",
+              async (
+                ...[pattern, handler]: Parameters<typeof registerRoute>
+              ) => {
+                await registerRoute(pattern, async (route, request) => {
+                  if (new URL(request.url()).pathname === "/background") {
+                    if (failingOperation === "fulfill") {
+                      const fulfill = route.fulfill.bind(route);
+                      t.mock.method(
+                        route,
+                        "fulfill",
+                        async (options: Parameters<typeof fulfill>[0]) => {
+                          // Playwright must try to transfer a response whose body is gone.
+                          assert.ok(options?.response);
+                          await options.response.dispose();
+                          await fulfill(options);
+                        },
+                      );
+                      try {
+                        await handler(route, request);
+                      } finally {
+                        background.emit("ready");
+                      }
+                      return;
+                    }
+                    const fetchResponse = route.fetch.bind(route);
+                    t.mock.method(
+                      route,
+                      "fetch",
+                      async (
+                        ...fetchArgs: Parameters<typeof fetchResponse>
+                      ) => {
+                        const response = await fetchResponse(...fetchArgs);
+                        const dispose = response.dispose.bind(response);
+                        t.mock.method(response, "dispose", async () => {
+                          // Hold the real disposal call until the context can no longer service it.
+                          background.emit("ready");
+                          await contextClosed;
+                          await dispose();
+                        });
+                        return response;
+                      },
+                    );
+                  }
+                  await handler(route, request);
+                });
+              },
+            );
+            return page;
+          },
+        );
+        return browser;
+      });
+
+      const server = createServer((request, response) => {
+        if (request.url === "/background") {
+          response.end("background data");
+          return;
+        }
+        response.setHeader("Content-Type", "text/html; charset=utf-8");
+        response.end(
+          request.url === "/first"
+            ? `<p>共有 1 筆</p>
+             <button onclick="document.querySelector('article').className = 'story-list__text'">載入更多</button>
+             <article><a href="/news/story/1/2">第一篇</a></article>
+             <script>fetch('/background').catch(() => {});</script>`
+            : `<p>共有 1 筆</p>
+             <article class="story-list__text"><a href="/news/story/1/3">第二篇</a></article>`,
+        );
+      });
+      server.listen(0, "127.0.0.1");
+      try {
+        await once(server, "listening");
+        const address = server.address();
+        assert.ok(address && typeof address !== "string");
+        const base = `http://127.0.0.1:${address.port}`;
+        const session = await openUdnBrowserSession(
+          "financial-tax-news",
+          () => backgroundReady,
+        );
+        try {
+          for (const [path, title] of [
+            ["/first", "第一篇"],
+            ["/second", "第二篇"],
+          ]) {
+            const loading = session.load(
+              new URL(path, base),
+              window.start,
+              () => {},
+              () => true,
+            );
+            if (path === "/first" && failingOperation === "fulfill") {
+              await assert.rejects(loading, /Fetch response has been disposed/);
+              continue;
+            }
+            const result = await loading;
+            assert.equal(result.exhausted, true);
+            assert.equal(result.loadedCount, 1);
+            assert.match(result.html, new RegExp(title));
+          }
+        } finally {
+          await session.close();
+        }
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  );
+}
 
 function searchPage() {
   return `
